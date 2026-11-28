@@ -1,0 +1,25 @@
+# Opt-in simulator. Never combine this override with a bank environment.
+services:
+  channel-bff:
+    environment:
+      SPRING_PROFILES_ACTIVE: mock
+      CIB_MOCK_BASE_URL: http://mock-banking-service:8082
+    depends_on: [mock-banking-service]
+  mock-banking-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        SERVICE: mock-banking-service
+    environment:
+      SPRING_PROFILES_ACTIVE: mock
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    stop_grace_period: 25s
+    networks: [cib-local]
+  api-gateway:
+    volumes:
+      - ./backend/api-gateway/mock-enabled.conf:/etc/nginx/mock-routes.conf:ro

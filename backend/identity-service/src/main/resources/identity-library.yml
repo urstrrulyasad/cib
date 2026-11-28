@@ -1,0 +1,9 @@
+# Documentation resource only: NOT automatically imported or loaded by this library.
+# These settings are defense in depth, not an authentication/runtime activation switch.
+# No datasource, JDBC driver, JPA, Flyway, Boot auto-configuration or server is bundled.
+spring:
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: never

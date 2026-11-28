@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/*/
+!backend/*/target/
+!backend/*/target/cib-*.jar
+!backend/api-gateway/**
+!frontend/
+!frontend/corporate-banking-app/
+!frontend/corporate-banking-app/dist/
+!frontend/corporate-banking-app/dist/corporate-banking-app/
+!frontend/corporate-banking-app/dist/corporate-banking-app/browser/**

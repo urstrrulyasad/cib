@@ -1,0 +1,12 @@
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%date{ISO8601} level=%level operationId=%X{operationId} %kvp %msg%n</pattern>
+    </encoder>
+  </appender>
+  <!-- Flyway/driver exceptions may contain connection details or SQL. Emit our safe events only. -->
+  <logger name="com.cib.database" level="INFO" additivity="false">
+    <appender-ref ref="CONSOLE"/>
+  </logger>
+  <root level="OFF"/>
+</configuration>

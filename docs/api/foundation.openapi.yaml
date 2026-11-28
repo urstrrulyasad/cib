@@ -1,0 +1,342 @@
+openapi: 3.0.3
+info:
+  title: CIB foundation and local simulator API
+  version: 0.1.0
+  description: >-
+    Current BFF contract. All mock endpoints require the mock profile without the production
+    profile. They are unauthenticated, in-memory simulations, never bank integrations or
+    payment authorization. Do not send real customer data. No production business API is enabled.
+    Combining mock and production profiles is rejected. The capability service supports a
+    database-free mock profile; its business capability flags still remain false.
+servers:
+  - url: /
+security: []
+tags:
+  - name: Platform
+  - name: Local simulation
+paths:
+  /api/platform/capabilities:
+    get:
+      operationId: platformCapabilities
+      tags: [Platform]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Informational capabilities; all business flags are disabled.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/mock/v1/catalog:
+    get:
+      operationId: demoCatalog
+      tags: [Local simulation]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Illustrative market aliases, not regional rail coverage.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalog'
+        '404':
+          $ref: '#/components/responses/MockDisabled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/mock/v1/payments:
+    post:
+      operationId: submitDemoPayment
+      tags: [Local simulation]
+      description: >-
+        Maximum UTF-8 request body size is 4096 bytes. Reusing a key with identical normalized
+        data returns the same payment, including its current status. Changed data with the same
+        key returns 409. Storage is bounded to 1000 payments and is lost on service restart.
+        A timeout or 503 does not prove non-execution. Retry the same key and payload.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,100}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Submission'
+      responses:
+        '201':
+          $ref: '#/components/responses/Payment'
+        '200':
+          $ref: '#/components/responses/Payment'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/MockDisabled'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/mock/v1/payments/{id}:
+    get:
+      operationId: getDemoPayment
+      tags: [Local simulation]
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Payment'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/mock/v1/payments/{id}/decision:
+    post:
+      operationId: decideDemoPayment
+      tags: [Local simulation]
+      description: >-
+        Alias-only checker simulation, not authenticated maker-checker enforcement. Maker and
+        checker must differ ignoring case. An identical action/checker replay returns the same
+        completed payment; conflicting subsequent decisions return 409. An uncertain outcome
+        must be recovered by retrying the original checker/action or reading the payment.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checker, action]
+              properties:
+                checker:
+                  $ref: '#/components/schemas/Alias'
+                action:
+                  type: string
+                  enum: [APPROVE, REJECT]
+      responses:
+        '200':
+          $ref: '#/components/responses/Payment'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      description: Optional single UUID. Absent, duplicate or invalid values are replaced by the server.
+      schema:
+        type: string
+        format: uuid
+    PaymentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  headers:
+    CorrelationId:
+      description: Diagnostic reference only; not identity, authorization or idempotency.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Payment:
+      description: In-memory demo payment; no funds moved.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Payment'
+    Problem:
+      description: Safe error details. HTTP status is authoritative. Never includes exception stacks.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    MockDisabled:
+      description: Mock routes are unavailable without the mock profile. Combining mock and production is rejected at startup.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unavailable:
+      description: Upstream unavailable, overloaded, timed out or returned an invalid/oversized response.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail, correlationId]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+          format: uuid
+    Capabilities:
+      type: object
+      required: [product, phase, authenticationEnabled, paymentsEnabled, approvalsEnabled, businessAuditEnabled]
+      properties:
+        product:
+          type: string
+          enum: [CIB foundation]
+        phase:
+          type: integer
+          enum: [1]
+        authenticationEnabled:
+          type: boolean
+          enum: [false]
+        paymentsEnabled:
+          type: boolean
+          enum: [false]
+        approvalsEnabled:
+          type: boolean
+          enum: [false]
+        businessAuditEnabled:
+          type: boolean
+          enum: [false]
+    Alias:
+      type: string
+      minLength: 1
+      maxLength: 80
+      pattern: '^[a-zA-Z0-9 _-]+$'
+      description: Demo alias only; must contain at least one non-whitespace character.
+    Submission:
+      type: object
+      required: [fromCountry, toCountry, type, amount, currency, beneficiaryAlias, maker]
+      properties:
+        fromCountry:
+          type: string
+          description: A code from the sample catalog, normalized to uppercase.
+        toCountry:
+          type: string
+          description: A code from the sample catalog, normalized to uppercase.
+        type:
+          type: string
+          enum: [DEMO_DOMESTIC, DEMO_CROSS_BORDER]
+          description: Domestic iff both normalized country codes are equal.
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1000000
+          multipleOf: 0.01
+          description: JSON decimal must have at most two decimal places; avoid exponent notation.
+        currency:
+          type: string
+          description: Must equal the source market's sample currency, normalized to uppercase.
+        beneficiaryAlias:
+          $ref: '#/components/schemas/Alias'
+        maker:
+          $ref: '#/components/schemas/Alias'
+    Payment:
+      allOf:
+        - $ref: '#/components/schemas/Submission'
+        - type: object
+          required: [id, environment, status, checker, updatedAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            environment:
+              type: string
+              enum: [IN_HOUSE_SIMULATION_ONLY]
+            status:
+              type: string
+              enum: [AWAITING_DEMO_CHECKER, SIMULATED_COMPLETE_NO_FUNDS_MOVED, SIMULATED_REJECTED]
+            checker:
+              type: string
+              nullable: true
+            updatedAt:
+              type: string
+              format: date-time
+    Catalog:
+      type: object
+      required: [environment, markets, types, notice]
+      properties:
+        environment:
+          type: string
+          enum: [IN_HOUSE_SIMULATION_ONLY]
+        markets:
+          type: array
+          items:
+            type: object
+            required: [code, name, region, currency]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              region:
+                type: string
+              currency:
+                type: string
+        types:
+          type: array
+          items:
+            type: string
+            enum: [DEMO_DOMESTIC, DEMO_CROSS_BORDER]
+        notice:
+          type: string

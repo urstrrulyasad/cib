@@ -1,0 +1,32 @@
+# Developer-only. The only published socket is loopback. No production deployment is implied.
+name: cib-foundation
+services:
+  channel-bff:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        SERVICE: channel-bff
+    environment:
+      CIB_PLATFORM_BASE_URL: ${CIB_PLATFORM_BASE_URL:-http://host.docker.internal:8080}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    stop_grace_period: 25s
+    networks: [cib-local]
+  api-gateway:
+    build:
+      context: .
+      dockerfile: backend/api-gateway/Dockerfile
+    ports: ["127.0.0.1:8090:8080"]
+    depends_on: [channel-bff]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    networks: [cib-local]
+networks:
+  cib-local:

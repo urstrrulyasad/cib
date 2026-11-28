@@ -1,0 +1,28 @@
+stages:
+  - build
+  - dependency-audit
+
+# Register a Windows shell runner with JDK 25, Maven 3.9.x, Node 22.22.3+ (22.x), npm 10.x.
+# This file does not publish artifacts to a bank or deploy any environment.
+default:
+  tags:
+    - cib-windows-java25
+
+build:
+  stage: build
+  script:
+    - powershell -NoProfile -NonInteractive -File scripts/Build.ps1 -InstallFrontendDependencies
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - backend/platform-capability-service/target/cib-platform-capability-service-*.jar
+      - backend/channel-bff/target/cib-channel-bff-*.jar
+      - backend/mock-banking-service/target/cib-mock-banking-service-*.jar
+      - frontend/corporate-banking-app/dist/corporate-banking-app/browser/
+
+frontend-dependency-audit:
+  stage: dependency-audit
+  script:
+    - cd frontend/corporate-banking-app
+    - npm.cmd audit --audit-level=high
+  allow_failure: false
