@@ -4,6 +4,16 @@ import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
+  createReceivableInvoice,
+  exportAccountStatement,
+  getEntitledAccounts,
+  postReceivableCredit,
+  provisionVirtualAccount,
+  queryAccountStatements,
+  requestCloseVirtualAccount,
+  reservePaymentHoldAtomic,
+} from './account-service.ts';
+import {
   parsePaymentInstruction,
   predictLiquidityAndSweeps,
   runTreasuryCopilot,
@@ -11,43 +21,139 @@ import {
   screenTradeDiscrepancy,
 } from './ai-service.ts';
 import {
+  computeCanonicalDomainHash,
   computePayloadHash,
+  createApprovalDelegation,
   DomainHttpError,
+  getApprovalEngineOverview,
   processApprovalDecision,
   recordAuditEvent,
+  registerAdminGovernanceHandler,
+  revokeApprovalDelegation,
   submitToApprovalEngine,
+  sweepExpiredApprovals,
+  verifyApprovalCallback,
 } from './approval-engine.ts';
 import {
+  aggregateTreasuryOverview,
+  issueBffSession,
+  revokeBffSession,
+  verifyBffSession,
+} from './bff-aggregator.ts';
+import {
+  applyAdminGovernanceDecision,
+  assertAccountPermission,
+  createDepartment,
+  createSubsidiaryEntity,
+  getCorporateAdminOverview,
+  isMemberSnapshotRevoked,
+  stageAccountLinkMutation,
+  stageCorporateSuspension,
+  stageMemberMutation,
+  stageMemberOnboarding,
+  updateCorporateEntity,
+  updateDepartment,
+} from './corporate-admin-service.ts';
+import {
+  edgeGatewayIngress,
+  GATEWAY_PAYLOAD_CAPS,
+  sendProblemDetails,
+  tieredBoundedJsonParser,
+} from './edge-gateway.ts';
+import {
+  assertStepUpIfRequired,
+  claimOrSetPassphrase,
+  completeOidcMfa,
+  enrollTotpMfa,
+  exchangeOidcToken,
+  getIdentityOverview,
+  getJwksDocument,
+  IdentityError,
+  introspectOpaqueToken,
+  issueStepUpChallenge,
+  registerPasskeyFactor,
+  revokeIdentitySession,
+  rotateSigningKey,
+  setCorporateStepUpPolicy,
+  startOidcAuthorization,
+  verifyEnrolledTotp,
+  verifyStepUpChallenge,
+} from './identity-service.ts';
+import {
+  bookFxConversionDeal,
+  createApprovalGatedSweepRule,
+  createNotionalPool,
+  evaluateSweepRule,
+  simulateNotionalPool,
+} from './liquidity-service.ts';
+import {
+  applyPaymentClearingCallback,
+  createLockedPaymentQuote,
+  listCorporateBeneficiaries,
+  registerBeneficiary,
+  stageBeneficiaryStatusChange,
+  submitBillPayment,
+  submitPayrollBatch,
+} from './payment-factory-service.ts';
+import {
   accounts,
+  approvalDelegations,
   approvalPolicies,
   approvalRequests,
   auditEvents,
+  beneficiaries,
+  billPayments,
   convertCurrency,
   corporates,
   FX_RATES,
+  fxConversionDeals,
+  idempotencyDigests,
   idempotencyPayments,
+  intercompanyLoans,
   ledgerEntries,
+  lockedQuotes,
   MARKETS,
   members,
+  notionalPools,
   payments,
+  payrollBatches,
+  receivableInvoices,
+  sadadBillers,
   sweepExecutions,
   sweepRules,
   toUsdEquivalent,
+  tradeAmendments,
+  tradeClaims,
+  tradeDocuments,
   tradeInstruments,
   virtualAccounts,
 } from './store.ts';
+import {
+  attachTradeDocument,
+  closeTradeInstrument,
+  createTradeInstrument,
+  getTradeFacilitySummary,
+  lodgeTradeClaim,
+  proposeTradeAmendment,
+  runUcp600RuleCheck,
+  submitTradeInstrumentDraft,
+} from './trade-finance-service.ts';
 import type {
+  AccountPermission,
   AiRiskDossier,
   ApprovalDomain,
+  BeneficiaryRecord,
   CorporateMember,
   PaymentOrder,
   Role,
   SweepExecution,
+  TradeDocumentRecord,
   TradeInstrument,
-  VirtualAccount,
+  TradeInstrumentSubType,
 } from './types.ts';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+registerAdminGovernanceHandler(applyAdminGovernanceDecision);
+
 const IDEMPOTENCY_REGEX = /^[a-zA-Z0-9_-]{1,100}$/;
 const ALIAS_REGEX = /^[a-zA-Z0-9 .,_&-]{1,80}$/;
 
@@ -65,41 +171,58 @@ const SPEC_FILES = [
   { slug: 'phase-10-audit-reporting-cba-outbox', title: 'Phase 10. Audit, Reporting, Alerts & CBA', file: 'phase-10-audit-reporting-cba-outbox.md' },
 ];
 
-const STATUS_TITLES: Record<number, string> = {
-  400: 'Bad Request',
-  403: 'Forbidden',
-  404: 'Not Found',
-  409: 'Conflict',
-  413: 'Payload Too Large',
-  429: 'Too Many Requests',
-  500: 'Internal Server Error',
-  503: 'Service Unavailable',
-};
+export const sendProblem = sendProblemDetails;
 
-export function sendProblem(res: Response, status: number, detail: string, correlationId: string): void {
-  res
-    .status(status)
-    .set('Content-Type', 'application/problem+json')
-    .json({
-      type: 'about:blank',
-      title: STATUS_TITLES[status] ?? 'Error',
-      status,
-      detail,
-      correlationId,
-    });
-}
-
-function getCorrelationId(req: Request): string {
-  const raw = req.headers['x-correlation-id'];
-  if (typeof raw === 'string' && UUID_REGEX.test(raw.trim())) {
-    return raw.trim();
-  }
-  return crypto.randomUUID();
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string') return null;
+  const trimmed = authHeader.trim();
+  if (!trimmed.toLowerCase().startsWith('bearer ')) return null;
+  return trimmed.slice(7).trim() || null;
 }
 
 function resolveTenantContext(req: Request): { corporateId: string; actor: CorporateMember } {
-  const requestedCorpId =
-    typeof req.headers['x-corporate-id'] === 'string' ? req.headers['x-corporate-id'].trim() : 'corp-gulf';
+  const headerCorpId =
+    typeof req.headers['x-corporate-id'] === 'string' ? req.headers['x-corporate-id'].trim() : '';
+  const queryCorpId =
+    typeof req.query?.corporateId === 'string' ? req.query.corporateId.trim() : '';
+  const bodyObj =
+    req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  const bodyCorpId =
+    bodyObj && typeof bodyObj.corporateId === 'string' ? bodyObj.corporateId.trim() : '';
+
+  // REQ-P1-003 & REQ-P3-006: Bearer BFF session resolves tenant/actor server-side and rejects cross-tenant probes
+  const bearerToken = extractBearerToken(req);
+  if (bearerToken !== null) {
+    const session = verifyBffSession(bearerToken);
+    if (!session) {
+      throw new DomainHttpError(401, 'BFF session token is missing, invalid, or expired');
+    }
+    if (
+      (headerCorpId && headerCorpId !== session.corporateId) ||
+      (queryCorpId && queryCorpId !== session.corporateId) ||
+      (bodyCorpId && bodyCorpId !== session.corporateId)
+    ) {
+      throw new DomainHttpError(404, 'Corporate workspace unavailable');
+    }
+    const corporate = corporates.find((c) => c.id === session.corporateId && c.status === 'ACTIVE');
+    const actor = members.find(
+      (m) => m.id === session.actorId && m.corporateId === session.corporateId && m.status === 'ACTIVE',
+    );
+    if (!corporate || !actor || isMemberSnapshotRevoked(corporate.id, actor.id)) {
+      throw new DomainHttpError(403, 'Session corporate membership is suspended or inactive');
+    }
+    return { corporateId: corporate.id, actor };
+  }
+
+  const requestedCorpId = headerCorpId || 'corp-gulf';
+  if (
+    (queryCorpId && queryCorpId !== requestedCorpId) ||
+    (bodyCorpId && bodyCorpId !== requestedCorpId)
+  ) {
+    throw new DomainHttpError(404, 'Corporate workspace unavailable');
+  }
+
   const corporate = corporates.find((c) => c.id === requestedCorpId && c.status === 'ACTIVE');
   if (!corporate) {
     throw new DomainHttpError(404, 'Corporate entity not found or suspended');
@@ -108,10 +231,12 @@ function resolveTenantContext(req: Request): { corporateId: string; actor: Corpo
   const requestedActorId =
     typeof req.headers['x-actor-id'] === 'string' ? req.headers['x-actor-id'].trim() : '';
   const corpMembers = members.filter((m) => m.corporateId === corporate.id && m.status === 'ACTIVE');
-  const actor =
-    corpMembers.find((m) => m.id === requestedActorId) ?? corpMembers[0];
-  if (!actor) {
-    throw new DomainHttpError(403, 'No active corporate membership found');
+  const actor = requestedActorId
+    ? corpMembers.find((m) => m.id === requestedActorId)
+    : corpMembers[0];
+
+  if (!actor || isMemberSnapshotRevoked(corporate.id, actor.id)) {
+    throw new DomainHttpError(403, 'Active corporate membership required for requested entity');
   }
   return { corporateId: corporate.id, actor };
 }
@@ -123,52 +248,287 @@ function paramStr(raw: string | string[] | undefined): string {
 export function createCibApiRouter(): express.Router {
   const router = express.Router();
 
-  router.use((req: Request, res: Response, next: NextFunction) => {
-    const correlationId = getCorrelationId(req);
-    res.locals.correlationId = correlationId;
-    res.setHeader('X-Correlation-ID', correlationId);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    next();
-  });
+  // Phase 1 Edge Gateway Ingress + Route-Tiered Bounded JSON Deserialization
+  router.use(edgeGatewayIngress);
+  router.use(tieredBoundedJsonParser);
 
-  // Allow up to 6MB on AI parse route for invoice PDF/images, 64KB on all other routes
-  router.use('/cib/v1/ai/parse-payment', express.json({ limit: '6mb' }));
-  router.use(express.json({ limit: '64kb' }));
-
-  router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-    const correlationId = (res.locals.correlationId as string) || crypto.randomUUID();
-    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
-      sendProblem(res, 413, 'Request payload exceeds allowed size limit', correlationId);
-      return;
-    }
-    if (err instanceof SyntaxError) {
-      sendProblem(res, 400, 'Malformed JSON request body', correlationId);
-      return;
-    }
-    next(err);
-  });
-
-  // Legacy Phase 1 capability endpoint preserved
+  // REQ-P1-005: Platform Capabilities Endpoint (no internal hostnames or topology)
   router.get('/platform/capabilities', (_req: Request, res: Response) => {
     res.json({
       product: 'CIB Nexus',
+      activePhase: 8,
       phase: 10,
       authenticationEnabled: true,
       paymentsEnabled: true,
       approvalsEnabled: true,
       businessAuditEnabled: true,
       aiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      gateway: {
+        singleEdgeEntry: true,
+        standardPayloadCapBytes: GATEWAY_PAYLOAD_CAPS.STANDARD_COMMAND_BYTES,
+        bulkPayloadCapBytes: GATEWAY_PAYLOAD_CAPS.BULK_OR_COPILOT_BYTES,
+        multipartAiCapBytes: GATEWAY_PAYLOAD_CAPS.AI_INVOICE_MULTIPART_BYTES,
+      },
+      bff: {
+        reactiveFanOut: true,
+        opaqueSessionRelay: true,
+        fixedOriginAllowlist: true,
+      },
+      identity: {
+        oidcPkceS256: true,
+        mfaTotpEnvelopeEncrypted: true,
+        webauthnPasskeys: true,
+        refreshTokenFamilyRotation: true,
+        stepUpAuth: true,
+      },
+      corporateAdmin: {
+        multiEntityMaster: true,
+        departmentTreeCycleGuard: true,
+        granularAccountLinks: true,
+        dualControlAdminMutations: true,
+        outboxEvents: true,
+      },
+      approvalEngine: {
+        reusableStarterContract: true,
+        multiLevelQuorum: true,
+        hmacSignedCallbacks: true,
+        tamperDigestVerification: true,
+        slaExpiryAndDelegations: true,
+      },
+      accountsVam: {
+        multiCurrencyAccounts: true,
+        hierarchicalVamTree: true,
+        cumulativeVamInvariant: true,
+        autoReceivableReconciliation: true,
+        atomicDoubleEntryHolds: true,
+        camt053AndMt940Exports: true,
+      },
+      paymentsFactory: {
+        unifiedRails: true,
+        beneficiaryAllowlist: true,
+        preSubmitPricingQuotes: true,
+        payrollBatchValidation: true,
+        regionalBillers: true,
+        cbaClearingCallbacks: true,
+      },
+      liquidityFx: {
+        automatedSweepStructures: true,
+        notionalPoolingSimulation: true,
+        intercompanyLoanTracking: true,
+        fxSpotAndForwardDesk: true,
+        approvalGatedRulesAndSweeps: true,
+      },
+      tradeFinance: {
+        lcIssuanceAndAmendments: true,
+        bankGuaranteesAndClaims: true,
+        documentVaultAndUcp600Screening: true,
+        creditFacilityAndMarginHolds: true,
+      },
     });
   });
 
-  // Bootstrap metadata: corporates, members, markets, FX rates, specs catalog
+  // --- Phase 2: Identity, OIDC PKCE, MFA, Refresh Rotation, JWKS & Step-Up Routes ---
+
+  router.get('/identity/v1/state', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    res.json(getIdentityOverview(corporateId, actor));
+  });
+
+  router.post('/identity/v1/credentials/claim', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const passphrase = String(body.passphrase ?? '');
+    res.status(201).json(claimOrSetPassphrase({ corporateId, actor, passphrase, correlationId }));
+  });
+
+  router.post('/identity/v1/mfa/enroll', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceLabel = String(body.deviceLabel ?? 'Corporate Authenticator').trim();
+    res.status(201).json(enrollTotpMfa({ corporateId, actor, deviceLabel, correlationId }));
+  });
+
+  router.post('/identity/v1/mfa/verify', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(verifyEnrolledTotp({ corporateId, actor, code: String(body.code ?? ''), correlationId }));
+  });
+
+  router.post('/identity/v1/mfa/passkey', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceLabel = String(body.deviceLabel ?? 'Corporate YubiKey / Passkey').trim();
+    res.status(201).json(registerPasskeyFactor({ corporateId, actor, deviceLabel, correlationId }));
+  });
+
+  router.post('/identity/v1/oauth2/authorize', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(
+      startOidcAuthorization({
+        email: String(body.email ?? ''),
+        passphrase: String(body.passphrase ?? ''),
+        clientId: String(body.clientId ?? 'cib-channel-bff'),
+        codeChallenge: String(body.codeChallenge ?? ''),
+        state: String(body.state ?? ''),
+        nonce: String(body.nonce ?? ''),
+        correlationId,
+      }),
+    );
+  });
+
+  router.post('/identity/v1/oauth2/mfa', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(
+      completeOidcMfa({
+        code: String(body.code ?? ''),
+        totpCode: typeof body.totpCode === 'string' ? body.totpCode : undefined,
+        usePasskey: Boolean(body.usePasskey),
+        correlationId,
+      }),
+    );
+  });
+
+  router.post('/identity/v1/oauth2/token', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(
+      exchangeOidcToken({
+        grantType: String(body.grantType ?? 'authorization_code'),
+        code: typeof body.code === 'string' ? body.code : undefined,
+        codeVerifier: typeof body.codeVerifier === 'string' ? body.codeVerifier : undefined,
+        refreshToken: typeof body.refreshToken === 'string' ? body.refreshToken : undefined,
+        deviceLabel: typeof body.deviceLabel === 'string' ? body.deviceLabel : undefined,
+        correlationId,
+      }),
+    );
+  });
+
+  router.post('/identity/v1/oauth2/introspect', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(introspectOpaqueToken(String(body.token ?? '')));
+  });
+
+  router.get('/identity/v1/oauth2/jwks', (_req: Request, res: Response) => {
+    res.json(getJwksDocument());
+  });
+
+  router.post('/identity/v1/jwks/rotate', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    res.json({ keys: rotateSigningKey({ corporateId, actor, correlationId }) });
+  });
+
+  router.post('/identity/v1/sessions/:id/revoke', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    revokeIdentitySession({
+      corporateId,
+      sessionId: paramStr(req.params.id),
+      actor,
+      correlationId,
+    });
+    res.status(204).end();
+  });
+
+  router.post('/identity/v1/step-up/challenge', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.status(201).json(
+      issueStepUpChallenge({
+        corporateId,
+        actor,
+        purpose: String(body.purpose ?? 'PRIVILEGED_ACTION'),
+        correlationId,
+      }),
+    );
+  });
+
+  router.post('/identity/v1/step-up/verify', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(
+      verifyStepUpChallenge({
+        corporateId,
+        actor,
+        challengeId: String(body.challengeId ?? ''),
+        totpCode: typeof body.totpCode === 'string' ? body.totpCode : undefined,
+        usePasskey: Boolean(body.usePasskey),
+        correlationId,
+      }),
+    );
+  });
+
+  router.post('/identity/v1/step-up/policy', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const enabled = setCorporateStepUpPolicy({
+      corporateId,
+      actor,
+      enabled: Boolean(body.enabled),
+      correlationId,
+    });
+    res.json({ stepUpPolicyEnabled: enabled });
+  });
+
+  // REQ-P1-003: Opaque BFF Session Issuance, Introspection & Revocation
+  router.post('/bff/v1/session/issue', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const corporateId = String(body.corporateId ?? '').trim();
+    const actorId = String(body.actorId ?? '').trim();
+    const issued = issueBffSession(corporateId, actorId);
+    if (!issued) {
+      throw new DomainHttpError(403, 'Invalid corporate entity or inactive corporate member');
+    }
+    res.status(201).json(issued);
+  });
+
+  router.get('/bff/v1/session', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const session = token ? verifyBffSession(token) : null;
+    if (!session) {
+      throw new DomainHttpError(401, 'Valid BFF session Bearer token is required');
+    }
+    res.json({
+      sessionId: session.sessionId,
+      corporateId: session.corporateId,
+      actorId: session.actorId,
+      role: session.role,
+      issuedAt: session.issuedAt,
+      expiresAt: session.expiresAt,
+    });
+  });
+
+  router.post('/bff/v1/session/revoke', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) revokeBffSession(token);
+    res.status(204).end();
+  });
+
+  // REQ-P1-002: Parallel Fan-Out Treasury Overview Aggregator
+  router.get('/bff/v1/treasury/overview', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { corporateId } = resolveTenantContext(req);
+      const overview = await aggregateTreasuryOverview(corporateId);
+      res.json(overview);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Bootstrap metadata: active corporates, active members, markets, FX rates, specs catalog
   router.get('/cib/v1/bootstrap', (_req: Request, res: Response) => {
     res.json({
-      corporates,
-      members,
+      corporates: corporates.filter((c) => c.status === 'ACTIVE'),
+      members: members.filter((m) => m.status === 'ACTIVE'),
       markets: MARKETS,
       fxRates: FX_RATES,
       specs: SPEC_FILES.map(({ slug, title }) => ({ slug, title })),
@@ -178,8 +538,10 @@ export function createCibApiRouter(): express.Router {
 
   // Scoped corporate workspace state
   router.get('/cib/v1/workspace', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
     const { corporateId, actor } = resolveTenantContext(req);
-    const corpAccounts = accounts.filter((a) => a.corporateId === corporateId);
+    sweepExpiredApprovals(corporateId, correlationId);
+    const corpAccounts = getEntitledAccounts(corporateId, actor);
     const totalCashUsd = corpAccounts.reduce(
       (sum, acc) => sum + toUsdEquivalent(acc.ledgerBalance, acc.currency),
       0,
@@ -205,89 +567,293 @@ export function createCibApiRouter(): express.Router {
       },
       accounts: corpAccounts,
       virtualAccounts: virtualAccounts.filter((v) => v.corporateId === corporateId),
-      ledgerEntries: ledgerEntries.filter((l) => l.corporateId === corporateId).slice(0, 40),
+      receivableInvoices: receivableInvoices.filter((inv) => inv.corporateId === corporateId),
+      beneficiaries: beneficiaries.filter((b) => b.corporateId === corporateId),
+      payrollBatches: payrollBatches.filter((b) => b.corporateId === corporateId),
+      billers: sadadBillers,
+      billPayments: billPayments.filter((b) => b.corporateId === corporateId),
+      ledgerEntries: ledgerEntries.filter((l) => l.corporateId === corporateId).slice(0, 60),
       payments: payments.filter((p) => p.corporateId === corporateId),
       sweepRules: sweepRules.filter((s) => s.corporateId === corporateId),
       sweepExecutions: sweepExecutions.filter((s) => s.corporateId === corporateId),
+      notionalPools: notionalPools.filter((p) => p.corporateId === corporateId),
+      intercompanyLoans: intercompanyLoans.filter((l) => l.corporateId === corporateId),
+      fxConversionDeals: fxConversionDeals.filter((d) => d.corporateId === corporateId),
       tradeInstruments: tradeInstruments.filter((t) => t.corporateId === corporateId),
+      tradeFacility: getTradeFacilitySummary(corporateId),
+      tradeDocuments: tradeDocuments.filter((d) => d.corporateId === corporateId),
+      tradeAmendments: tradeAmendments.filter((a) => a.corporateId === corporateId),
+      tradeClaims: tradeClaims.filter((c) => c.corporateId === corporateId),
       approvalPolicies: approvalPolicies.filter((p) => p.corporateId === corporateId),
       approvalRequests: approvalRequests.filter((r) => r.corporateId === corporateId),
+      approvalDelegations: approvalDelegations.filter((d) => d.corporateId === corporateId),
       auditEvents: auditEvents.filter((e) => e.corporateId === corporateId).slice(0, 50),
     });
   });
 
-  // Create Virtual IBAN (VAM)
+  // --- Phase 5: Accounts, Real-Time Double-Entry Ledger, VAM & Statements ---
+
+  router.get('/cib/v1/accounts', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const entitledAccounts = getEntitledAccounts(corporateId, actor);
+    const entitledIds = new Set(entitledAccounts.map((a) => a.id));
+    res.json({
+      accounts: entitledAccounts,
+      virtualAccounts: virtualAccounts.filter(
+        (v) => v.corporateId === corporateId && entitledIds.has(v.masterAccountId),
+      ),
+      receivableInvoices: receivableInvoices.filter((inv) => inv.corporateId === corporateId),
+    });
+  });
+
+  // Create Virtual IBAN (VAM) with cumulative liquidity invariant & multi-tier parent validation
   router.post('/cib/v1/accounts/virtual', (req: Request, res: Response) => {
     const correlationId = res.locals.correlationId as string;
     const { corporateId, actor } = resolveTenantContext(req);
-    if (!['MAKER', 'TREASURER', 'CORP_ADMIN'].includes(actor.role)) {
-      throw new DomainHttpError(403, 'Role cannot create virtual account structures');
-    }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const masterAccountId = String(body.masterAccountId ?? '');
-    const master = accounts.find((a) => a.id === masterAccountId && a.corporateId === corporateId);
-    if (!master) {
-      throw new DomainHttpError(400, 'Select a valid physical master account');
-    }
-    const name = String(body.name ?? '').trim();
-    const businessUnit = String(body.businessUnit ?? '').trim();
-    const autoReconcileTag = String(body.autoReconcileTag ?? '').trim() || 'AR-AUTO-*';
-    const allocatedBalance = Math.max(0, Math.round((Number(body.allocatedBalance) || 0) * 100) / 100);
-    if (!name || name.length > 80 || !businessUnit) {
-      throw new DomainHttpError(400, 'Provide valid virtual account name and business unit');
-    }
-    if (allocatedBalance > master.availableBalance) {
-      throw new DomainHttpError(400, 'Allocated virtual balance exceeds master account availability');
-    }
-
-    const randomDigits = Math.floor(10000000 + Math.random() * 89999999);
-    const vam: VirtualAccount = {
-      id: `vam-${crypto.randomUUID().slice(0, 8)}`,
+    const vam = provisionVirtualAccount({
       corporateId,
-      masterAccountId: master.id,
-      parentVirtualId: typeof body.parentVirtualId === 'string' && body.parentVirtualId ? body.parentVirtualId : null,
-      virtualIban: `${master.country}91033999${randomDigits}`,
-      name,
-      businessUnit,
-      currency: master.currency,
-      allocatedBalance,
-      autoReconcileTag,
-      status: allocatedBalance > 0 ? 'PENDING_APPROVAL' : 'ACTIVE',
-      createdAt: new Date().toISOString(),
-    };
-    virtualAccounts.unshift(vam);
-
-    if (vam.status === 'PENDING_APPROVAL') {
-      submitToApprovalEngine({
-        corporateId,
-        domain: 'VAM_STRUCTURE',
-        action: 'ACTIVATE_VAM',
-        entityId: vam.id,
-        summary: `Activate funded Virtual IBAN "${vam.name}" (${allocatedBalance.toLocaleString()} ${vam.currency})`,
-        amount: allocatedBalance,
-        currency: vam.currency,
-        amountUsdEq: toUsdEquivalent(allocatedBalance, vam.currency),
-        payloadHash: computePayloadHash(vam),
-        maker: actor,
-        correlationId,
-      });
-    } else {
-      recordAuditEvent({
-        corporateId,
-        actorId: actor.id,
-        actorName: actor.name,
-        action: 'VAM_CREATED',
-        resourceType: 'VAM_STRUCTURE',
-        resourceId: vam.id,
-        correlationId,
-        summary: `Created Virtual IBAN ${vam.virtualIban} (${vam.name})`,
-      });
-    }
-
+      actor,
+      masterAccountId: String(body.masterAccountId ?? ''),
+      parentVirtualId:
+        typeof body.parentVirtualId === 'string' && body.parentVirtualId.trim()
+          ? body.parentVirtualId.trim()
+          : null,
+      name: String(body.name ?? ''),
+      businessUnit: String(body.businessUnit ?? ''),
+      autoReconcileTag: String(body.autoReconcileTag ?? ''),
+      allocatedBalance: Number(body.allocatedBalance) || 0,
+      correlationId,
+    });
     res.status(201).json(vam);
   });
 
-  // Submit Payment Order (with Idempotency-Key, AI Risk Dossier, and Reusable Approval Engine)
+  // Close Virtual IBAN (VAM) -> immediate close if zero balance, or dual-control approval if funded
+  router.post('/cib/v1/accounts/virtual/:id/close', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = requestCloseVirtualAccount({
+      corporateId,
+      actor,
+      virtualAccountId: paramStr(req.params.id),
+      correlationId,
+    });
+    res.status(result.approvalId ? 202 : 200).json(result);
+  });
+
+  // Register Receivable Invoice for VAM auto-reconciliation
+  router.post('/cib/v1/accounts/receivables/invoices', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const invoice = createReceivableInvoice({
+      corporateId,
+      actor,
+      virtualAccountId: String(body.virtualAccountId ?? ''),
+      invoiceNumber: String(body.invoiceNumber ?? ''),
+      customerName: String(body.customerName ?? ''),
+      expectedAmount: Number(body.expectedAmount) || 0,
+      dueDate: String(body.dueDate ?? '2026-12-31'),
+      correlationId,
+    });
+    res.status(201).json(invoice);
+  });
+
+  // Post Inbound Collection Credit to a VAM with Auto-Reconciliation & Double-Entry Ledger Posting
+  router.post('/cib/v1/accounts/receivables/credit', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = postReceivableCredit({
+      corporateId,
+      actor,
+      virtualAccountId: String(body.virtualAccountId ?? ''),
+      amount: Number(body.amount) || 0,
+      reference: String(body.reference ?? ''),
+      description: String(body.description ?? ''),
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  // Account Statements Query + VAM Balance Roll-up
+  router.get('/cib/v1/accounts/statements', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : undefined;
+    const virtualAccountId =
+      typeof req.query.virtualAccountId === 'string' ? req.query.virtualAccountId.trim() : undefined;
+    const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
+    const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    res.json(
+      queryAccountStatements({
+        corporateId,
+        actor,
+        accountId: accountId || undefined,
+        virtualAccountId: virtualAccountId || undefined,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        q,
+      }),
+    );
+  });
+
+  // Account Statement Export (ISO 20022 camt.053.001.08 XML or SWIFT MT940)
+  router.get('/cib/v1/accounts/statements/export', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
+    if (!accountId) {
+      throw new DomainHttpError(400, 'accountId query parameter is required');
+    }
+    const format = req.query.format === 'mt940' ? 'mt940' : 'camt053';
+    const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
+    const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
+
+    const exported = exportAccountStatement({
+      corporateId,
+      actor,
+      accountId,
+      fromDate: fromDate || undefined,
+      toDate: toDate || undefined,
+      format,
+    });
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.body);
+  });
+
+  // --- Phase 6: Beneficiaries, Pricing/FX Quotes, Payments Factory, Payroll & Regional Rails ---
+
+  router.get('/cib/v1/beneficiaries', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({ beneficiaries: listCorporateBeneficiaries(corporateId) });
+  });
+
+  router.post('/cib/v1/beneficiaries', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const cat = String(body.category ?? 'VENDOR').toUpperCase();
+    const category: BeneficiaryRecord['category'] =
+      cat === 'SUBSIDIARY' || cat === 'UTILITY' || cat === 'TAX_AUTHORITY' ? cat : 'VENDOR';
+    const result = registerBeneficiary({
+      corporateId,
+      actor,
+      shortCode: String(body.shortCode ?? ''),
+      name: String(body.name ?? ''),
+      category,
+      country: String(body.country ?? ''),
+      currency: String(body.currency ?? 'USD'),
+      bankName: String(body.bankName ?? ''),
+      bic: String(body.bic ?? ''),
+      iban: String(body.iban ?? ''),
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  router.post('/cib/v1/beneficiaries/:id/status', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const action = body.action === 'SUSPEND' ? 'SUSPEND' : 'ACTIVATE';
+    const result = stageBeneficiaryStatusChange({
+      corporateId,
+      actor,
+      beneficiaryId: paramStr(req.params.id),
+      action,
+      correlationId,
+    });
+    res.status(202).json(result);
+  });
+
+  router.post('/cib/v1/payments/quote', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const typeRaw = String(body.type ?? 'DEMO_CROSS_BORDER');
+    const type: PaymentOrder['type'] =
+      typeRaw === 'DEMO_DOMESTIC' || typeRaw === 'PAYROLL_BATCH' || typeRaw === 'BILL_PAYMENT'
+        ? typeRaw
+        : 'DEMO_CROSS_BORDER';
+    const bearerRaw = String(body.chargeBearer ?? 'OUR').toUpperCase();
+    const chargeBearer: 'OUR' | 'SHA' | 'BEN' =
+      bearerRaw === 'SHA' || bearerRaw === 'BEN' ? bearerRaw : 'OUR';
+    const quote = createLockedPaymentQuote({
+      corporateId,
+      fromAccountId: String(body.fromAccountId ?? ''),
+      toCountry: String(body.toCountry ?? ''),
+      type,
+      amount: Number(body.amount) || 0,
+      chargeBearer,
+    });
+    res.status(201).json(quote);
+  });
+
+  router.post('/cib/v1/payments/:id/clearing-callback', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outcome = body.outcome === 'FAILED' ? 'FAILED' : 'SETTLED';
+    const updated = applyPaymentClearingCallback({
+      corporateId,
+      actor,
+      paymentId: paramStr(req.params.id),
+      outcome,
+      clearingReference: typeof body.clearingReference === 'string' ? body.clearingReference : undefined,
+      correlationId,
+    });
+    res.json(updated);
+  });
+
+  router.post('/cib/v1/payroll/batches', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const keyHeader = req.headers['idempotency-key'];
+    const idempotencyKey = typeof keyHeader === 'string' ? keyHeader.trim() : '';
+    if (!IDEMPOTENCY_REGEX.test(idempotencyKey)) {
+      throw new DomainHttpError(400, 'Valid Idempotency-Key header is required');
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = submitPayrollBatch({
+      corporateId,
+      actor,
+      idempotencyKey,
+      fromAccountId: String(body.fromAccountId ?? ''),
+      batchReference: String(body.batchReference ?? ''),
+      payPeriod: String(body.payPeriod ?? '2026-11'),
+      csvText: String(body.csvText ?? ''),
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  router.get('/cib/v1/bills/billers', (_req: Request, res: Response) => {
+    res.json({ billers: sadadBillers });
+  });
+
+  router.post('/cib/v1/bills/pay', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const keyHeader = req.headers['idempotency-key'];
+    const idempotencyKey = typeof keyHeader === 'string' ? keyHeader.trim() : '';
+    if (!IDEMPOTENCY_REGEX.test(idempotencyKey)) {
+      throw new DomainHttpError(400, 'Valid Idempotency-Key header is required');
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = submitBillPayment({
+      corporateId,
+      actor,
+      idempotencyKey,
+      fromAccountId: String(body.fromAccountId ?? ''),
+      billerCode: String(body.billerCode ?? ''),
+      subscriberAccount: String(body.subscriberAccount ?? ''),
+      amount: Number(body.amount) || 0,
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  // Submit Payment Order (with Cryptographic Idempotency, Beneficiary Allowlist, Quote Locking, Atomic VAM/Physical Holds, AI Risk Dossier, and Approval Engine)
   router.post('/cib/v1/payments', (req: Request, res: Response) => {
     const correlationId = res.locals.correlationId as string;
     const { corporateId, actor } = resolveTenantContext(req);
@@ -303,12 +869,42 @@ export function createCibApiRouter(): express.Router {
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const fromAccountId = String(body.fromAccountId ?? '');
-    const fromAccount = accounts.find((a) => a.id === fromAccountId && a.corporateId === corporateId);
-    if (!fromAccount) {
+    const fromVirtualAccountId =
+      typeof body.fromVirtualAccountId === 'string' && body.fromVirtualAccountId.trim()
+        ? body.fromVirtualAccountId.trim()
+        : null;
+    const beneficiaryId =
+      typeof body.beneficiaryId === 'string' && body.beneficiaryId.trim()
+        ? body.beneficiaryId.trim()
+        : null;
+
+    const previewAccount = accounts.find((a) => a.id === fromAccountId && a.corporateId === corporateId);
+    if (!previewAccount) {
       throw new DomainHttpError(400, 'Select a valid corporate debit account');
     }
+    assertAccountPermission({
+      corporateId,
+      actor,
+      accountId: previewAccount.id,
+      permission: 'INITIATE_PAYMENT',
+    });
 
-    const toCountry = String(body.toCountry ?? '').trim().toUpperCase();
+    let allowlistBen: BeneficiaryRecord | null = null;
+    if (beneficiaryId) {
+      allowlistBen =
+        beneficiaries.find((b) => b.id === beneficiaryId && b.corporateId === corporateId) ?? null;
+      if (!allowlistBen) {
+        throw new DomainHttpError(404, 'Selected allowlist beneficiary not found');
+      }
+      if (allowlistBen.status !== 'ACTIVE') {
+        throw new DomainHttpError(
+          409,
+          `Beneficiary "${allowlistBen.name}" is ${allowlistBen.status} and cannot receive payments until approved`,
+        );
+      }
+    }
+
+    const toCountry = String(body.toCountry ?? allowlistBen?.country ?? '').trim().toUpperCase();
     const targetMarket = MARKETS.find((m) => m.code === toCountry);
     if (!targetMarket) {
       throw new DomainHttpError(400, 'Unknown destination market');
@@ -320,14 +916,14 @@ export function createCibApiRouter(): express.Router {
     }
     const normalizedAmount = Math.round(amount * 100) / 100;
 
-    const beneficiaryName = String(body.beneficiaryName ?? '').trim();
-    const beneficiaryIban = String(body.beneficiaryIban ?? '').trim();
+    const beneficiaryName = String(body.beneficiaryName ?? allowlistBen?.name ?? '').trim();
+    const beneficiaryIban = String(body.beneficiaryIban ?? allowlistBen?.iban ?? '').trim();
     const purpose = String(body.purpose ?? '').trim() || 'Corporate settlement';
     const typeRaw = String(body.type ?? '');
     const type: PaymentOrder['type'] =
       typeRaw === 'PAYROLL_BATCH' || typeRaw === 'BILL_PAYMENT'
         ? typeRaw
-        : fromAccount.country === toCountry
+        : previewAccount.country === toCountry
           ? 'DEMO_DOMESTIC'
           : 'DEMO_CROSS_BORDER';
 
@@ -338,53 +934,122 @@ export function createCibApiRouter(): express.Router {
       throw new DomainHttpError(400, 'Provide a valid beneficiary IBAN / account reference');
     }
 
-    const scopedKey = `${corporateId}:${idempotencyKey}`;
-    const replay = idempotencyPayments.get(scopedKey);
-    if (replay) {
+    const chargeBearerRaw = String(body.chargeBearer ?? 'OUR').toUpperCase();
+    const chargeBearer: 'OUR' | 'SHA' | 'BEN' =
+      chargeBearerRaw === 'SHA' || chargeBearerRaw === 'BEN' ? chargeBearerRaw : 'OUR';
+    const quoteId =
+      typeof body.quoteId === 'string' && body.quoteId.trim() ? body.quoteId.trim() : null;
+
+    let feeAmount = 0;
+    let fxRateApplied: number | null = null;
+    if (quoteId) {
+      const lockedQuote = lockedQuotes.get(`${corporateId}:${quoteId}`);
+      if (!lockedQuote) {
+        throw new DomainHttpError(404, 'Locked FX/fee quote not found');
+      }
+      if (Date.parse(lockedQuote.expiresAt) <= Date.now()) {
+        throw new DomainHttpError(409, 'Locked FX/fee quote has expired; request a fresh quote');
+      }
       if (
-        replay.fromAccountId !== fromAccount.id ||
-        replay.toCountry !== toCountry ||
-        replay.amount !== normalizedAmount ||
-        replay.beneficiaryName !== beneficiaryName
+        lockedQuote.fromAccountId !== previewAccount.id ||
+        lockedQuote.toCountry !== toCountry ||
+        lockedQuote.principalAmount !== normalizedAmount
+      ) {
+        throw new DomainHttpError(409, 'Locked quote parameters do not match submitted payment');
+      }
+      feeAmount = lockedQuote.totalFee;
+      fxRateApplied = lockedQuote.fxRate;
+    }
+
+    // REQ-P6-002: Cryptographic SHA-256 request digest check for idempotent replay vs 409 Conflict
+    const requestDigest = computePayloadHash({
+      fromAccountId: previewAccount.id,
+      fromVirtualAccountId,
+      beneficiaryId,
+      toCountry,
+      type,
+      amount: normalizedAmount,
+      beneficiaryName,
+      beneficiaryIban,
+      purpose,
+      chargeBearer,
+      quoteId,
+    });
+    const scopedKey = `${corporateId}:${idempotencyKey}`;
+    const priorDigestRecord = idempotencyDigests.get(scopedKey);
+    const replay = idempotencyPayments.get(scopedKey);
+    if (priorDigestRecord || replay) {
+      if (priorDigestRecord && priorDigestRecord.digest !== requestDigest) {
+        throw new DomainHttpError(409, 'Idempotency key already used for different payment data');
+      }
+      if (
+        !priorDigestRecord &&
+        replay &&
+        (replay.fromAccountId !== previewAccount.id ||
+          (replay.fromVirtualAccountId ?? null) !== fromVirtualAccountId ||
+          replay.toCountry !== toCountry ||
+          replay.amount !== normalizedAmount ||
+          replay.beneficiaryName !== beneficiaryName ||
+          replay.beneficiaryIban !== beneficiaryIban)
       ) {
         throw new DomainHttpError(409, 'Idempotency key already used for different payment data');
       }
-      res.status(200).json(replay);
+      res.status(200).json(priorDigestRecord?.response ?? replay);
       return;
     }
 
-    if (fromAccount.availableBalance < normalizedAmount) {
-      throw new DomainHttpError(
-        400,
-        `Insufficient available balance in ${fromAccount.name} (${fromAccount.availableBalance.toLocaleString()} ${fromAccount.currency} available)`,
-      );
-    }
+    const expectedVersion =
+      body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined;
+    const feeHold = chargeBearer === 'OUR' ? feeAmount : 0;
+    const { account: fromAccount, virtualAccount: sourceVam } = reservePaymentHoldAtomic({
+      corporateId,
+      actor,
+      fromAccountId: previewAccount.id,
+      fromVirtualAccountId,
+      amount: normalizedAmount,
+      feeAmount: feeHold,
+      expectedVersion,
+    });
 
     const amountUsdEq = toUsdEquivalent(normalizedAmount, fromAccount.currency);
     const aiRiskDossier = (body.aiRiskDossier as AiRiskDossier | null) ?? null;
 
-    // Place atomic reservation hold
-    fromAccount.availableBalance = Math.round((fromAccount.availableBalance - normalizedAmount) * 100) / 100;
-    fromAccount.holdAmount = Math.round((fromAccount.holdAmount + normalizedAmount) * 100) / 100;
-    fromAccount.updatedAt = new Date().toISOString();
-
     const now = new Date().toISOString();
     const paymentId = `pay-${crypto.randomUUID().slice(0, 8)}`;
+    const deferredClearing = Boolean(body.deferredClearing);
     const payment: PaymentOrder = {
       id: paymentId,
       corporateId,
       idempotencyKey,
       fromAccountId: fromAccount.id,
+      ...(sourceVam ? { fromVirtualAccountId: sourceVam.id } : {}),
+      ...(allowlistBen ? { beneficiaryId: allowlistBen.id } : {}),
       fromCountry: fromAccount.country,
       toCountry,
       type,
       amount: normalizedAmount,
+      ...(feeAmount > 0 ? { feeAmount } : {}),
+      chargeBearer,
+      ...(quoteId ? { quoteId, fxRateApplied } : {}),
       currency: fromAccount.currency,
       amountUsdEq,
       beneficiaryName,
       beneficiaryIban,
       purpose,
       status: 'PENDING_APPROVAL',
+      ...(deferredClearing ? { deferredClearing: true } : {}),
+      cbaDispatchRef: null,
+      stateHistory: [
+        { state: 'DRAFT', at: now, note: `Drafted by ${actor.name}` },
+        {
+          state: 'AI_SCREENED',
+          at: now,
+          note: aiRiskDossier
+            ? `AI risk score ${aiRiskDossier.riskScore}/100 (${aiRiskDossier.sanctionsStatus})`
+            : 'Pre-submit allowlist & rule screen passed',
+        },
+        { state: 'PENDING_APPROVAL', at: now, note: 'Funds reserved; routed to Approval Engine' },
+      ],
       makerId: actor.id,
       makerName: actor.name,
       checkerId: null,
@@ -395,29 +1060,33 @@ export function createCibApiRouter(): express.Router {
       updatedAt: now,
     };
 
+    const slaOverrideRaw = Number(body.slaMinutesOverride);
+    const slaMinutesOverride =
+      Number.isFinite(slaOverrideRaw) && slaOverrideRaw > 0 ? Math.min(10080, slaOverrideRaw) : undefined;
+
     const approval = submitToApprovalEngine({
       corporateId,
       domain: 'PAYMENT',
       action: 'EXECUTE_PAYMENT',
       entityId: payment.id,
-      summary: `${type} ${normalizedAmount.toLocaleString()} ${fromAccount.currency} to ${beneficiaryName} (${fromAccount.country} → ${toCountry})`,
+      sourceAccountId: payment.fromAccountId,
+      summary: `${type} ${normalizedAmount.toLocaleString()} ${fromAccount.currency} to ${beneficiaryName} (${fromAccount.country} → ${toCountry})${
+        sourceVam ? ` from VAM ${sourceVam.virtualIban}` : ''
+      }`,
       amount: normalizedAmount,
       currency: fromAccount.currency,
       amountUsdEq,
-      payloadHash: computePayloadHash({
-        id: payment.id,
-        fromAccountId: payment.fromAccountId,
-        amount: payment.amount,
-        beneficiaryIban: payment.beneficiaryIban,
-      }),
+      payloadHash: computeCanonicalDomainHash('PAYMENT', payment),
       maker: actor,
       aiRiskDossier,
+      slaMinutesOverride,
       correlationId,
     });
 
     payment.approvalRequestId = approval.id;
     payments.unshift(payment);
     idempotencyPayments.set(scopedKey, payment);
+    idempotencyDigests.set(scopedKey, { digest: requestDigest, response: { payment, approval } });
 
     res.status(201).json({ payment, approval });
   });
@@ -436,6 +1105,12 @@ export function createCibApiRouter(): express.Router {
     if (!src || !dst || src.id === dst.id) {
       throw new DomainHttpError(400, 'Select distinct valid source and target corporate accounts');
     }
+    assertAccountPermission({
+      corporateId,
+      actor,
+      accountId: src.id,
+      permission: 'INITIATE_SWEEP',
+    });
 
     const sourceAmount = Math.round(Number(body.sourceAmount) * 100) / 100;
     if (!Number.isFinite(sourceAmount) || sourceAmount <= 0 || sourceAmount > src.availableBalance) {
@@ -443,6 +1118,11 @@ export function createCibApiRouter(): express.Router {
     }
 
     const { targetAmount, rate } = convertCurrency(sourceAmount, src.currency, dst.currency);
+    const fxSpreadBps =
+      src.currency === dst.currency
+        ? 0
+        : FX_RATES.find((r) => r.currency === dst.currency)?.spreadBps ?? 5;
+    const intercompanyTracked = Boolean(body.intercompanyTracked || src.country !== dst.country);
     const amountUsdEq = toUsdEquivalent(sourceAmount, src.currency);
     const sweepId = `swp-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -457,7 +1137,9 @@ export function createCibApiRouter(): express.Router {
       targetAmount,
       targetCurrency: dst.currency,
       fxRateApplied: rate,
+      fxSpreadBps,
       aiRecommended: Boolean(body.aiRecommended),
+      intercompanyTracked,
       rationale: String(body.rationale ?? 'Manual treasury liquidity sweep'),
       status: 'PENDING_APPROVAL',
       makerId: actor.id,
@@ -470,11 +1152,12 @@ export function createCibApiRouter(): express.Router {
       domain: 'LIQUIDITY_SWEEP',
       action: 'EXECUTE_SWEEP',
       entityId: execution.id,
+      sourceAccountId: src.id,
       summary: `Sweep ${sourceAmount.toLocaleString()} ${src.currency} (${src.name}) → ${targetAmount.toLocaleString()} ${dst.currency} (${dst.name})`,
       amount: sourceAmount,
       currency: src.currency,
       amountUsdEq,
-      payloadHash: computePayloadHash(execution),
+      payloadHash: computeCanonicalDomainHash('LIQUIDITY_SWEEP', execution),
       maker: actor,
       correlationId,
     });
@@ -484,95 +1167,162 @@ export function createCibApiRouter(): express.Router {
     res.status(201).json({ execution, approval });
   });
 
-  // Create Automated Sweep Rule
+  // Create Automated Sweep Rule (Approval-Gated per REQ-P7-006)
   router.post('/cib/v1/liquidity/rules', (req: Request, res: Response) => {
     const correlationId = res.locals.correlationId as string;
     const { corporateId, actor } = resolveTenantContext(req);
-    if (!['TREASURER', 'CORP_ADMIN', 'MAKER'].includes(actor.role)) {
-      throw new DomainHttpError(403, 'Role cannot configure liquidity sweep rules');
-    }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const src = accounts.find((a) => a.id === body.sourceAccountId && a.corporateId === corporateId);
-    const dst = accounts.find((a) => a.id === body.targetAccountId && a.corporateId === corporateId);
-    if (!src || !dst || src.id === dst.id) {
-      throw new DomainHttpError(400, 'Select distinct valid source and target accounts');
-    }
-    const name = String(body.name ?? '').trim();
-    const thresholdAmount = Math.max(0, Math.round((Number(body.thresholdAmount) || 0) * 100) / 100);
     const ruleType: 'ZERO_BALANCE' | 'TARGET_THRESHOLD' | 'CROSS_CURRENCY_FX' =
       body.ruleType === 'ZERO_BALANCE'
         ? 'ZERO_BALANCE'
         : body.ruleType === 'CROSS_CURRENCY_FX'
           ? 'CROSS_CURRENCY_FX'
           : 'TARGET_THRESHOLD';
-    if (!name) {
-      throw new DomainHttpError(400, 'Rule name is required');
-    }
-    const rule = {
-      id: `swr-${crypto.randomUUID().slice(0, 8)}`,
+
+    const { rule, approval } = createApprovalGatedSweepRule({
       corporateId,
-      name,
+      actor,
+      name: String(body.name ?? ''),
       ruleType,
-      sourceAccountId: src.id,
-      targetAccountId: dst.id,
-      thresholdAmount,
-      currency: src.currency,
-      frequency: (body.frequency === 'INTRADAY' ? 'INTRADAY' : 'END_OF_DAY') as 'INTRADAY' | 'END_OF_DAY',
-      status: 'ACTIVE' as const,
-      lastExecutedAt: null,
-    };
-    sweepRules.unshift(rule);
-    recordAuditEvent({
-      corporateId,
-      actorId: actor.id,
-      actorName: actor.name,
-      action: 'SWEEP_RULE_CREATED',
-      resourceType: 'LIQUIDITY_SWEEP',
-      resourceId: rule.id,
+      sourceAccountId: String(body.sourceAccountId ?? ''),
+      targetAccountId: String(body.targetAccountId ?? ''),
+      thresholdAmount: Number(body.thresholdAmount) || 0,
+      frequency: body.frequency === 'INTRADAY' ? 'INTRADAY' : 'END_OF_DAY',
+      cutoffWindow: typeof body.cutoffWindow === 'string' ? body.cutoffWindow : undefined,
+      intercompanyTracked: Boolean(body.intercompanyTracked),
       correlationId,
-      summary: `Created ${rule.ruleType} rule "${rule.name}"`,
     });
-    res.status(201).json(rule);
+    res.status(201).json({ ...rule, approval });
   });
 
-  // Issue Trade Finance Instrument (LC / BG -> Approval Engine)
+  // Phase 7: Evaluate Active Sweep Rule (ZBA/Threshold Surplus Calculation -> Approval Engine)
+  router.post('/cib/v1/liquidity/rules/:id/evaluate', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = evaluateSweepRule({
+      corporateId,
+      actor,
+      ruleId: paramStr(req.params.id),
+      correlationId,
+    });
+    res.status(result.triggered ? 201 : 200).json(result);
+  });
+
+  // Phase 7: Notional Pooling Structures & Interest Offset Simulation
+  router.get('/cib/v1/liquidity/notional-pools', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({
+      notionalPools: notionalPools.filter((p) => p.corporateId === corporateId),
+      intercompanyLoans: intercompanyLoans.filter((l) => l.corporateId === corporateId),
+    });
+  });
+
+  router.post('/cib/v1/liquidity/notional-pools', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const pool = createNotionalPool({
+      corporateId,
+      actor,
+      name: String(body.name ?? ''),
+      baseCurrency: String(body.baseCurrency ?? 'USD'),
+      accountIds: Array.isArray(body.accountIds) ? body.accountIds.map(String) : [],
+      creditRateBps: Number(body.creditRateBps ?? 315),
+      debitRateBps: Number(body.debitRateBps ?? 665),
+      correlationId,
+    });
+    res.status(201).json(pool);
+  });
+
+  router.post('/cib/v1/liquidity/notional-pools/:id/simulate', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const adjustmentsRaw =
+      body.simulatedAdjustments && typeof body.simulatedAdjustments === 'object'
+        ? (body.simulatedAdjustments as Record<string, unknown>)
+        : {};
+    const simulatedAdjustments: Record<string, number> = {};
+    for (const [k, v] of Object.entries(adjustmentsRaw)) {
+      const n = Number(v);
+      if (Number.isFinite(n)) simulatedAdjustments[k] = n;
+    }
+    const sim = simulateNotionalPool({
+      corporateId,
+      poolId: paramStr(req.params.id),
+      simulatedAdjustments,
+    });
+    res.json(sim);
+  });
+
+  // Phase 7: Treasury FX Spot/Forward Desk & Dual-Control Conversion Deals
+  router.get('/cib/v1/liquidity/fx/rates', (_req: Request, res: Response) => {
+    res.json({ fxRates: FX_RATES });
+  });
+
+  router.post('/cib/v1/liquidity/fx/deals', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = bookFxConversionDeal({
+      corporateId,
+      actor,
+      dealType: body.dealType === 'FORWARD' ? 'FORWARD' : 'SPOT',
+      sourceAccountId: String(body.sourceAccountId ?? ''),
+      targetAccountId: String(body.targetAccountId ?? ''),
+      sellAmount: Number(body.sellAmount) || 0,
+      valueDate: typeof body.valueDate === 'string' ? body.valueDate : undefined,
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  // Phase 8: Trade Facilities, LC/BG Draft-Approval Lifecycle, Document Vault, UCP 600 Checks, Amendments & Claims
+  router.get('/cib/v1/trade/facilities', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({
+      facility: getTradeFacilitySummary(corporateId),
+      instruments: tradeInstruments.filter((t) => t.corporateId === corporateId),
+      documents: tradeDocuments.filter((d) => d.corporateId === corporateId),
+      amendments: tradeAmendments.filter((a) => a.corporateId === corporateId),
+      claims: tradeClaims.filter((c) => c.corporateId === corporateId),
+    });
+  });
+
+  // Create Trade Finance Instrument (Draft or Submit -> Approval Engine)
   router.post('/cib/v1/trade/instruments', (req: Request, res: Response) => {
     const correlationId = res.locals.correlationId as string;
     const { corporateId, actor } = resolveTenantContext(req);
-    if (!['MAKER', 'TREASURER', 'CORP_ADMIN'].includes(actor.role)) {
-      throw new DomainHttpError(403, 'Role cannot draft trade finance instruments');
-    }
-
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const instrumentType = body.instrumentType === 'BG' ? 'BG' : 'LC';
-    const beneficiaryName = String(body.beneficiaryName ?? '').trim();
-    const advisingBank = String(body.advisingBank ?? '').trim();
-    const currency = String(body.currency ?? 'USD').trim().toUpperCase();
-    const amount = Math.round(Number(body.amount) * 100) / 100;
-    const incoterms = String(body.incoterms ?? 'CIF').trim();
-    const expiryDate = String(body.expiryDate ?? '2027-06-30').trim();
-    const goodsOrContractSummary = String(body.goodsOrContractSummary ?? '').trim();
+    const validSubTypes: TradeInstrumentSubType[] = [
+      'DOCUMENTARY_LC',
+      'STANDBY_LC',
+      'BID_BOND',
+      'PERFORMANCE_GUARANTEE',
+      'ADVANCE_PAYMENT_GUARANTEE',
+    ];
+    const subType = validSubTypes.includes(body.subType as TradeInstrumentSubType)
+      ? (body.subType as TradeInstrumentSubType)
+      : undefined;
 
-    if (!beneficiaryName || !advisingBank || !Number.isFinite(amount) || amount <= 0 || !goodsOrContractSummary) {
-      throw new DomainHttpError(400, 'Complete all required trade instrument fields');
-    }
-
-    const amountUsdEq = toUsdEquivalent(amount, currency);
-    const id = `trd-${crypto.randomUUID().slice(0, 8)}`;
-    const domain: ApprovalDomain = instrumentType === 'LC' ? 'TRADE_LC' : 'TRADE_BG';
-    const instrument: TradeInstrument = {
-      id,
+    const result = createTradeInstrument({
       corporateId,
-      instrumentType,
-      referenceCode: `${instrumentType}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`,
-      beneficiaryName,
-      advisingBank,
-      amount,
-      currency,
-      amountUsdEq,
-      incoterms,
-      expiryDate,
-      goodsOrContractSummary,
+      actor,
+      instrumentType: body.instrumentType === 'BG' ? 'BG' : 'LC',
+      subType,
+      lcDirection: body.lcDirection === 'EXPORT' ? 'EXPORT' : 'IMPORT',
+      beneficiaryName: String(body.beneficiaryName ?? ''),
+      advisingBank: String(body.advisingBank ?? ''),
+      amount: Number(body.amount) || 0,
+      currency: String(body.currency ?? 'USD'),
+      incoterms: String(body.incoterms ?? 'CIF'),
+      expiryDate: String(body.expiryDate ?? '2027-06-30'),
+      goodsOrContractSummary: String(body.goodsOrContractSummary ?? ''),
+      marginAccountId:
+        typeof body.marginAccountId === 'string' && body.marginAccountId.trim()
+          ? body.marginAccountId.trim()
+          : undefined,
+      marginRequirementPct:
+        body.marginRequirementPct !== undefined ? Number(body.marginRequirementPct) : undefined,
       aiDiscrepancyStatus:
         body.aiDiscrepancyStatus === 'CLEAR' ||
         body.aiDiscrepancyStatus === 'WARNING' ||
@@ -582,29 +1332,137 @@ export function createCibApiRouter(): express.Router {
       aiDiscrepancyNotes: Array.isArray(body.aiDiscrepancyNotes)
         ? body.aiDiscrepancyNotes.map(String)
         : [],
-      status: 'PENDING_APPROVAL',
-      makerId: actor.id,
-      approvalRequestId: null,
-      createdAt: new Date().toISOString(),
-    };
-
-    const approval = submitToApprovalEngine({
-      corporateId,
-      domain,
-      action: `ISSUE_${instrumentType}`,
-      entityId: instrument.id,
-      summary: `Issue ${instrumentType} ${instrument.referenceCode} (${amount.toLocaleString()} ${currency}) for ${beneficiaryName}`,
-      amount,
-      currency,
-      amountUsdEq,
-      payloadHash: computePayloadHash(instrument),
-      maker: actor,
+      asDraft: Boolean(body.asDraft),
       correlationId,
     });
+    res.status(201).json(result);
+  });
 
-    instrument.approvalRequestId = approval.id;
-    tradeInstruments.unshift(instrument);
-    res.status(201).json({ instrument, approval });
+  router.post('/cib/v1/trade/instruments/:id/submit', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = submitTradeInstrumentDraft({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      correlationId,
+    });
+    res.json(result);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/documents', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const validDocTypes: TradeDocumentRecord['documentType'][] = [
+      'COMMERCIAL_INVOICE',
+      'BILL_OF_LADING',
+      'PACKING_LIST',
+      'INSURANCE_CERT',
+    ];
+    const docType = validDocTypes.includes(body.documentType as TradeDocumentRecord['documentType'])
+      ? (body.documentType as TradeDocumentRecord['documentType'])
+      : 'COMMERCIAL_INVOICE';
+
+    const doc = attachTradeDocument({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      documentType: docType,
+      documentNumber: String(body.documentNumber ?? ''),
+      shipmentDate: String(body.shipmentDate ?? ''),
+      portOfLoading: String(body.portOfLoading ?? ''),
+      portOfDischarge: String(body.portOfDischarge ?? ''),
+      statedAmount: Number(body.statedAmount) || 0,
+      currency: String(body.currency ?? 'USD'),
+      summaryNotes: String(body.summaryNotes ?? ''),
+      correlationId,
+    });
+    res.status(201).json(doc);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/ucp-check', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const instrumentId = paramStr(req.params.id);
+    const instrument = tradeInstruments.find(
+      (t) => t.id === instrumentId && t.corporateId === corporateId,
+    );
+    if (!instrument) {
+      throw new DomainHttpError(404, 'Trade instrument not found');
+    }
+    const result = runUcp600RuleCheck({
+      corporateId,
+      instrumentId: instrument.id,
+      instrumentType: instrument.instrumentType,
+      amount: instrument.amount,
+      currency: instrument.currency,
+      incoterms: instrument.incoterms,
+      expiryDate: instrument.expiryDate,
+      goodsOrContractSummary: instrument.goodsOrContractSummary,
+      actor,
+      correlationId,
+    });
+    res.json(result);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/amendments', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = proposeTradeAmendment({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      proposedAmount: Number(body.proposedAmount) || 0,
+      proposedExpiryDate: String(body.proposedExpiryDate ?? ''),
+      proposedIncoterms: String(body.proposedIncoterms ?? ''),
+      proposedGoodsSummary: String(body.proposedGoodsSummary ?? ''),
+      reason: String(body.reason ?? ''),
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/claims', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = lodgeTradeClaim({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      claimAmount: Number(body.claimAmount) || 0,
+      claimantNote: String(body.claimantNote ?? ''),
+      correlationId,
+    });
+    res.status(201).json(result);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/expire', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = closeTradeInstrument({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      terminalStatus: 'EXPIRED',
+      correlationId,
+    });
+    res.json(result);
+  });
+
+  router.post('/cib/v1/trade/instruments/:id/settle', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = closeTradeInstrument({
+      corporateId,
+      actor,
+      instrumentId: paramStr(req.params.id),
+      terminalStatus: 'SETTLED',
+      correlationId,
+    });
+    res.json(result);
   });
 
   // Central Approval Engine Decision Endpoint
@@ -618,6 +1476,61 @@ export function createCibApiRouter(): express.Router {
       throw new DomainHttpError(400, 'Decision action must be APPROVE or REJECT');
     }
     const comment = typeof body.comment === 'string' ? body.comment : '';
+    const stepUpHeader = typeof req.headers['x-step-up-id'] === 'string' ? req.headers['x-step-up-id'].trim() : null;
+    const targetApproval = approvalRequests.find(
+      (r) => r.id === approvalId && r.corporateId === corporateId,
+    );
+    if (targetApproval && targetApproval.makerId === actor.id && targetApproval.status === 'IN_REVIEW') {
+      throw new DomainHttpError(
+        409,
+        'Separation of duties violation: the maker who initiated this instruction cannot approve or reject it. Switch persona to a Checker or Treasurer.',
+      );
+    }
+    if (action === 'APPROVE') {
+      if (targetApproval?.domain === 'PAYMENT') {
+        const linkedPayment = payments.find(
+          (p) => p.id === targetApproval.entityId && p.corporateId === corporateId,
+        );
+        if (linkedPayment) {
+          assertAccountPermission({
+            corporateId,
+            actor,
+            accountId: linkedPayment.fromAccountId,
+            permission: 'APPROVE_PAYMENT',
+          });
+        }
+      } else if (targetApproval?.domain === 'PAYROLL_BATCH') {
+        const linkedBatch = payrollBatches.find(
+          (b) => b.id === targetApproval.entityId && b.corporateId === corporateId,
+        );
+        if (linkedBatch) {
+          assertAccountPermission({
+            corporateId,
+            actor,
+            accountId: linkedBatch.fromAccountId,
+            permission: 'APPROVE_PAYMENT',
+          });
+        }
+      } else if (targetApproval?.domain === 'BILL_PAYMENT') {
+        const linkedBill = billPayments.find(
+          (b) => b.id === targetApproval.entityId && b.corporateId === corporateId,
+        );
+        if (linkedBill) {
+          assertAccountPermission({
+            corporateId,
+            actor,
+            accountId: linkedBill.fromAccountId,
+            permission: 'APPROVE_PAYMENT',
+          });
+        }
+      }
+      assertStepUpIfRequired({
+        corporateId,
+        actor,
+        purpose: 'HIGH_VALUE_APPROVAL',
+        challengeId: stepUpHeader,
+      });
+    }
 
     const updated = processApprovalDecision({
       corporateId,
@@ -630,6 +1543,68 @@ export function createCibApiRouter(): express.Router {
     res.json(updated);
   });
 
+  // Phase 4: Central Approval Engine Overview, SLA Sweep, Delegations & Callback Digest Verification
+  router.get('/cib/v1/approvals/overview', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId } = resolveTenantContext(req);
+    sweepExpiredApprovals(corporateId, correlationId);
+    res.json(getApprovalEngineOverview(corporateId));
+  });
+
+  router.post('/cib/v1/approvals/sweep-expired', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId } = resolveTenantContext(req);
+    const expiredCount = sweepExpiredApprovals(corporateId, correlationId);
+    res.json({ expiredCount });
+  });
+
+  router.post('/cib/v1/approvals/delegations', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const delegation = createApprovalDelegation({
+      corporateId,
+      delegator: actor,
+      delegateId: String(body.delegateId ?? ''),
+      domain: (typeof body.domain === 'string' && body.domain ? body.domain : 'ALL') as
+        | ApprovalDomain
+        | 'ALL',
+      maxAmountUsd: Number(body.maxAmountUsd ?? 0),
+      durationHours: Number(body.durationHours ?? 24),
+      correlationId,
+    });
+    res.status(201).json(delegation);
+  });
+
+  router.post('/cib/v1/approvals/delegations/:id/revoke', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const updated = revokeApprovalDelegation({
+      corporateId,
+      delegationId: paramStr(req.params.id),
+      actor,
+      correlationId,
+    });
+    res.json(updated);
+  });
+
+  router.post('/cib/v1/approvals/:id/verify-callback', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const verification = verifyApprovalCallback({
+      corporateId,
+      approvalId: paramStr(req.params.id),
+      actor,
+      candidatePayloadHash:
+        typeof body.candidatePayloadHash === 'string' ? body.candidatePayloadHash : undefined,
+      candidateSignature:
+        typeof body.candidateSignature === 'string' ? body.candidateSignature : undefined,
+      correlationId,
+    });
+    res.json(verification);
+  });
+
   // Corporate Admin: Create Approval Matrix Policy
   router.post('/cib/v1/admin/policies', (req: Request, res: Response) => {
     const correlationId = res.locals.correlationId as string;
@@ -637,6 +1612,13 @@ export function createCibApiRouter(): express.Router {
     if (!['CORP_ADMIN', 'TREASURER'].includes(actor.role)) {
       throw new DomainHttpError(403, 'Only Corporate Admin or Treasurer can configure approval policies');
     }
+    const stepUpHeader = typeof req.headers['x-step-up-id'] === 'string' ? req.headers['x-step-up-id'].trim() : null;
+    assertStepUpIfRequired({
+      corporateId,
+      actor,
+      purpose: 'APPROVAL_POLICY_EDIT',
+      challengeId: stepUpHeader,
+    });
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = String(body.name ?? '').trim();
     const minAmountUsd = Math.max(0, Number(body.minAmountUsd) || 0);
@@ -646,6 +1628,20 @@ export function createCibApiRouter(): express.Router {
         : Math.max(minAmountUsd, Number(body.maxAmountUsd));
     const twoStage = Boolean(body.twoStage);
     const domain = (typeof body.domain === 'string' ? body.domain : 'ALL') as ApprovalDomain | 'ALL';
+    const actionType =
+      typeof body.actionType === 'string' && body.actionType.trim()
+        ? body.actionType.trim().toUpperCase()
+        : null;
+    const currency =
+      typeof body.currency === 'string' && body.currency.trim().length === 3
+        ? body.currency.trim().toUpperCase()
+        : null;
+    const sourceAccountId =
+      typeof body.sourceAccountId === 'string' && body.sourceAccountId.trim()
+        ? body.sourceAccountId.trim()
+        : null;
+    const stage1Quorum = Math.min(3, Math.max(1, Math.round(Number(body.stage1Quorum) || 1)));
+    const slaMinutes = Math.min(10080, Math.max(1, Math.round(Number(body.slaMinutes) || 1440)));
 
     if (!name) {
       throw new DomainHttpError(400, 'Policy name is required');
@@ -653,19 +1649,40 @@ export function createCibApiRouter(): express.Router {
 
     const stages = twoStage
       ? [
-          { stageOrder: 1, stageName: 'Level 1 Finance Checker', requiredRole: 'CHECKER' as Role, minQuorum: 1 },
-          { stageOrder: 2, stageName: 'Level 2 Treasury Director', requiredRole: 'TREASURER' as Role, minQuorum: 1 },
+          {
+            stageOrder: 1,
+            stageName: 'Level 1 Finance Checker',
+            requiredRole: 'CHECKER' as Role,
+            minQuorum: stage1Quorum,
+          },
+          {
+            stageOrder: 2,
+            stageName: 'Level 2 Treasury Director',
+            requiredRole: 'TREASURER' as Role,
+            minQuorum: 1,
+          },
         ]
-      : [{ stageOrder: 1, stageName: 'Checker Sign-off', requiredRole: 'CHECKER' as Role, minQuorum: 1 }];
+      : [
+          {
+            stageOrder: 1,
+            stageName: 'Checker Sign-off',
+            requiredRole: 'CHECKER' as Role,
+            minQuorum: stage1Quorum,
+          },
+        ];
 
     const policy = {
       id: `pol-${crypto.randomUUID().slice(0, 8)}`,
       corporateId,
       name,
       domain,
+      actionType,
+      currency,
+      sourceAccountId,
       minAmountUsd,
       maxAmountUsd,
       stages,
+      slaMinutes,
       active: true,
     };
 
@@ -678,10 +1695,165 @@ export function createCibApiRouter(): express.Router {
       resourceType: 'ADMIN_POLICY',
       resourceId: policy.id,
       correlationId,
-      summary: `Added approval matrix rule "${policy.name}" (${stages.length} stage${stages.length > 1 ? 's' : ''})`,
+      summary: `Added approval matrix rule "${policy.name}" (${stages.length} stage${stages.length > 1 ? 's' : ''}, Q1=${stage1Quorum}, SLA=${slaMinutes}m)`,
     });
 
     res.status(201).json(policy);
+  });
+
+  // --- Phase 3: Corporate Admin, Hierarchy, RBAC & Account Entitlements Routes ---
+
+  router.get('/cib/v1/admin/overview', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json(getCorporateAdminOverview(corporateId));
+  });
+
+  router.post('/cib/v1/admin/entities', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const subsidiary = createSubsidiaryEntity({
+      parentCorporateId: corporateId,
+      actor,
+      code: String(body.code ?? ''),
+      name: String(body.name ?? ''),
+      country: String(body.country ?? ''),
+      baseCurrency: String(body.baseCurrency ?? ''),
+      cifReference: String(body.cifReference ?? ''),
+      correlationId,
+    });
+    res.status(201).json(subsidiary);
+  });
+
+  router.patch('/cib/v1/admin/entities/:id', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const updated = updateCorporateEntity({
+      corporateId,
+      targetEntityId: paramStr(req.params.id),
+      actor,
+      name: typeof body.name === 'string' ? body.name : undefined,
+      baseCurrency: typeof body.baseCurrency === 'string' ? body.baseCurrency : undefined,
+      correlationId,
+    });
+    res.json(updated);
+  });
+
+  router.post('/cib/v1/admin/entities/:id/suspend', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = stageCorporateSuspension({
+      corporateId,
+      targetEntityId: paramStr(req.params.id),
+      actor,
+      correlationId,
+    });
+    res.status(202).json(result);
+  });
+
+  router.post('/cib/v1/admin/departments', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const dept = createDepartment({
+      corporateId,
+      actor,
+      parentDepartmentId:
+        typeof body.parentDepartmentId === 'string' && body.parentDepartmentId.trim()
+          ? body.parentDepartmentId.trim()
+          : null,
+      code: String(body.code ?? ''),
+      name: String(body.name ?? ''),
+      costCenter: String(body.costCenter ?? ''),
+      correlationId,
+    });
+    res.status(201).json(dept);
+  });
+
+  router.patch('/cib/v1/admin/departments/:id', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const dept = updateDepartment({
+      corporateId,
+      departmentId: paramStr(req.params.id),
+      actor,
+      parentDepartmentId:
+        body.parentDepartmentId === undefined
+          ? undefined
+          : body.parentDepartmentId === null || body.parentDepartmentId === ''
+            ? null
+            : String(body.parentDepartmentId),
+      status:
+        body.status === 'ACTIVE' || body.status === 'INACTIVE' ? body.status : undefined,
+      correlationId,
+    });
+    res.json(dept);
+  });
+
+  router.post('/cib/v1/admin/members', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = stageMemberOnboarding({
+      corporateId,
+      actor,
+      name: String(body.name ?? ''),
+      email: String(body.email ?? ''),
+      title: String(body.title ?? ''),
+      role: String(body.role ?? 'VIEWER') as Role,
+      departmentId:
+        typeof body.departmentId === 'string' && body.departmentId.trim()
+          ? body.departmentId.trim()
+          : null,
+      approvalLimitUsd: Number(body.approvalLimitUsd ?? 0),
+      correlationId,
+    });
+    res.status(202).json(result);
+  });
+
+  router.patch('/cib/v1/admin/members/:id', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = stageMemberMutation({
+      corporateId,
+      actor,
+      targetMemberId: paramStr(req.params.id),
+      role: typeof body.role === 'string' ? (body.role as Role) : undefined,
+      approvalLimitUsd:
+        body.approvalLimitUsd !== undefined ? Number(body.approvalLimitUsd) : undefined,
+      departmentId:
+        body.departmentId === undefined
+          ? undefined
+          : body.departmentId === null || body.departmentId === ''
+            ? null
+            : String(body.departmentId),
+      status:
+        body.status === 'ACTIVE' || body.status === 'SUSPENDED' ? body.status : undefined,
+      correlationId,
+    });
+    res.status(202).json(result);
+  });
+
+  router.put('/cib/v1/admin/account-links', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const permissions = Array.isArray(body.permissions)
+      ? (body.permissions.map(String) as AccountPermission[])
+      : [];
+    const result = stageAccountLinkMutation({
+      corporateId,
+      actor,
+      memberId: String(body.memberId ?? ''),
+      accountId: String(body.accountId ?? ''),
+      permissions,
+      status: body.status === 'REVOKED' ? 'REVOKED' : 'ACTIVE',
+      correlationId,
+    });
+    res.status(202).json(result);
   });
 
   // Read phased docs/plan markdown safely
@@ -794,8 +1966,12 @@ export function createCibApiRouter(): express.Router {
 
   router.post('/cib/v1/ai/screen-trade', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      resolveTenantContext(req);
+      const { corporateId } = resolveTenantContext(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
+      const instrumentId = typeof body.instrumentId === 'string' ? body.instrumentId.trim() : '';
+      const attachedDocs = instrumentId
+        ? tradeDocuments.filter((d) => d.corporateId === corporateId && d.instrumentId === instrumentId)
+        : [];
       const result = await screenTradeDiscrepancy({
         instrumentType: body.instrumentType === 'BG' ? 'BG' : 'LC',
         beneficiaryName: String(body.beneficiaryName ?? ''),
@@ -805,6 +1981,7 @@ export function createCibApiRouter(): express.Router {
         incoterms: String(body.incoterms ?? 'CIF'),
         expiryDate: String(body.expiryDate ?? '2027-06-30'),
         goodsOrContractSummary: String(body.goodsOrContractSummary ?? ''),
+        documents: attachedDocs,
       });
       res.json(result);
     } catch (err) {
@@ -819,11 +1996,11 @@ export function createCibApiRouter(): express.Router {
 
   router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const correlationId = (res.locals.correlationId as string) || crypto.randomUUID();
-    if (err instanceof DomainHttpError) {
+    if (err instanceof DomainHttpError || err instanceof IdentityError) {
       sendProblem(res, err.status, err.message, correlationId);
       return;
     }
-    console.error('Unhandled API failure:', err);
+    console.error('Unhandled API failure:', err instanceof Error ? err.message : 'unknown');
     sendProblem(res, 500, 'Unexpected server error; inspect correlation reference', correlationId);
   });
 

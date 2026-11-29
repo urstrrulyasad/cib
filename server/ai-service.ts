@@ -11,7 +11,12 @@ import {
   toUsdEquivalent,
   virtualAccounts,
 } from './store.ts';
-import type { AiRiskDossier, RiskLevel, SanctionsStatus } from './types.ts';
+import type {
+  AiRiskDossier,
+  RiskLevel,
+  SanctionsStatus,
+  TradeDocumentRecord,
+} from './types.ts';
 
 const MODEL = 'gemini-4-hydrogen';
 
@@ -410,16 +415,27 @@ export async function screenTradeDiscrepancy(params: {
   incoterms: string;
   expiryDate: string;
   goodsOrContractSummary: string;
+  documents?: TradeDocumentRecord[];
 }): Promise<{ status: 'CLEAR' | 'WARNING' | 'CRITICAL'; notes: string[] }> {
   const ai = getAiClient();
+  const docsBlock =
+    params.documents && params.documents.length > 0
+      ? `\nAttached Trade Document Vault Items:\n${params.documents
+          .map(
+            (d) =>
+              `- ${d.documentType} (${d.documentNumber}): Amount ${d.statedAmount} ${d.currency}, ShipDate ${d.shipmentDate}, Ports ${d.portOfLoading} -> ${d.portOfDischarge}. Notes: ${d.summaryNotes}`,
+          )
+          .join('\n')}`
+      : '';
+
   const prompt = `You are a Trade Finance UCP 600 & URDG 758 Compliance AI Reviewer.
-Review this ${params.instrumentType} draft for documentary discrepancies, ambiguous clauses, or Incoterms mismatches:
+Review this ${params.instrumentType} draft and any attached documents for UCP 600 / Incoterms discrepancies, late shipment dates, amount mismatches, port mismatches, or ambiguous clauses:
 - Beneficiary: ${params.beneficiaryName}
 - Advising Bank: ${params.advisingBank}
 - Amount: ${params.amount} ${params.currency}
 - Incoterms: ${params.incoterms}
 - Expiry Date: ${params.expiryDate}
-- Goods / Contract Summary: ${params.goodsOrContractSummary}
+- Goods / Contract Summary: ${params.goodsOrContractSummary}${docsBlock}
 
 Return status ('CLEAR', 'WARNING', or 'CRITICAL') and 1-4 concise documentary notes.`;
 

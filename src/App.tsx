@@ -4,13 +4,19 @@ import { AccountsVamView } from './components/AccountsVamView';
 import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { CorporateAdminView } from './components/CorporateAdminView';
+import { IdentitySecurityView } from './components/IdentitySecurityView';
 import { LiquidityFxView } from './components/LiquidityFxView';
 import { PaymentsFactoryView } from './components/PaymentsFactoryView';
 import { SpecsViewerView } from './components/SpecsViewerView';
 import { TradeFinanceView } from './components/TradeFinanceView';
 import { TreasuryHubView } from './components/TreasuryHubView';
 import { apiErrorMessage } from './lib/api-error';
-import { fetchBootstrap, fetchWorkspace } from './lib/cib-api';
+import {
+  fetchBffTreasuryOverview,
+  fetchBootstrap,
+  fetchWorkspace,
+  issueBffSessionToken,
+} from './lib/cib-api';
 import type { BootstrapPayload, WorkspacePayload } from './lib/cib-types';
 
 type NavTab =
@@ -21,6 +27,7 @@ type NavTab =
   | 'trade'
   | 'approvals'
   | 'admin'
+  | 'identity'
   | 'specs';
 
 const NAV_ITEMS: Array<{ id: NavTab; num: string; label: string }> = [
@@ -31,13 +38,14 @@ const NAV_ITEMS: Array<{ id: NavTab; num: string; label: string }> = [
   { id: 'trade', num: '05.', label: 'Trade Finance' },
   { id: 'approvals', num: '06.', label: 'Approval Queue' },
   { id: 'admin', num: '07.', label: 'Admin & Audit' },
-  { id: 'specs', num: '08.', label: 'Architecture Plan' },
+  { id: 'identity', num: '08.', label: 'Identity & MFA' },
+  { id: 'specs', num: '09.', label: 'Architecture Plan' },
 ];
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [corporateId, setCorporateId] = useState<string>('corp-gulf');
-  const [actorId, setActorId] = useState<string>('usr-gulf-maker');
+  const [actorId, setActorId] = useState<string>('usr-maker-1');
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('treasury');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -46,7 +54,10 @@ export function App() {
   const [banner, setBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const loadWorkspace = useCallback(async (corp: string, actor: string) => {
-    const ws = await fetchWorkspace(corp, actor);
+    const [ws] = await Promise.all([
+      fetchWorkspace(corp, actor),
+      fetchBffTreasuryOverview(corp, actor),
+    ]);
     setWorkspace(ws);
     return ws;
   }, []);
@@ -61,10 +72,14 @@ export function App() {
         setBootstrap(boot);
         const firstCorp = boot.corporates[0]?.id ?? 'corp-gulf';
         const firstMember =
-          boot.members.find((m) => m.corporateId === firstCorp)?.id ?? 'usr-gulf-maker';
+          boot.members.find((m) => m.corporateId === firstCorp)?.id ?? 'usr-maker-1';
         setCorporateId(firstCorp);
         setActorId(firstMember);
-        const ws = await fetchWorkspace(firstCorp, firstMember);
+        await issueBffSessionToken(firstCorp, firstMember);
+        const [ws] = await Promise.all([
+          fetchWorkspace(firstCorp, firstMember),
+          fetchBffTreasuryOverview(firstCorp, firstMember),
+        ]);
         if (active) setWorkspace(ws);
       } catch (err) {
         if (active) {
@@ -91,6 +106,7 @@ export function App() {
     setActorId(defaultActor);
     setBanner(null);
     try {
+      await issueBffSessionToken(nextCorpId, defaultActor);
       await loadWorkspace(nextCorpId, defaultActor);
     } catch (err) {
       setBanner({
@@ -104,6 +120,7 @@ export function App() {
     setActorId(nextActorId);
     setBanner(null);
     try {
+      await issueBffSessionToken(corporateId, nextActorId);
       await loadWorkspace(corporateId, nextActorId);
     } catch (err) {
       setBanner({
@@ -114,7 +131,8 @@ export function App() {
   }
 
   const refreshWorkspace = useCallback(async () => {
-    await loadWorkspace(corporateId, actorId);
+    const [boot] = await Promise.all([fetchBootstrap(), loadWorkspace(corporateId, actorId)]);
+    setBootstrap(boot);
   }, [actorId, corporateId, loadWorkspace]);
 
   const notify = useCallback((kind: 'success' | 'error', text: string) => {
@@ -325,6 +343,10 @@ export function App() {
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
                 />
+              )}
+
+              {activeTab === 'identity' && (
+                <IdentitySecurityView workspace={workspace} onNotify={notify} />
               )}
 
               {activeTab === 'specs' && <SpecsViewerView specs={bootstrap.specs} />}

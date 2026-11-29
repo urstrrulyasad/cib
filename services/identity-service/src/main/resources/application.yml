@@ -1,0 +1,35 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: identity-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_IDENTITY_DB_URL:jdbc:postgresql://127.0.0.1:5432/cib_platform?currentSchema=cib_identity}
+    username: ${CIB_IDENTITY_DB_USER:cib_identity_app}
+    password: ${CIB_IDENTITY_DB_PASSWORD:}
+  flyway:
+    schemas: cib_identity
+    enabled: ${CIB_IDENTITY_FLYWAY_ENABLED:true}
+
+cib:
+  identity:
+    access-token-ttl-seconds: 300
+    refresh-token-ttl-seconds: 86400
+    step-up-ttl-seconds: 300
+    kms-wrapping-key-b64: ${CIB_KMS_WRAPPING_KEY_B64:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

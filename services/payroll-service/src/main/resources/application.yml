@@ -1,0 +1,22 @@
+server:
+  port: 8088
+
+spring:
+  application:
+    name: payroll-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${PAYROLL_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${PAYROLL_DB_USER:cib_payroll}
+    password: ${PAYROLL_DB_PASSWORD:}
+  flyway:
+    schemas: cib_payroll
+    default-schema: cib_payroll
+    create-schemas: true
+
+cib:
+  approval:
+    service-url: ${APPROVAL_SERVICE_URL:http://localhost:8084}
+    signing-secret: ${CIB_APPROVAL_SIGNING_SECRET:}

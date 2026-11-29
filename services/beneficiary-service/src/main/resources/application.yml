@@ -1,0 +1,22 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: beneficiary-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${BENEFICIARY_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${BENEFICIARY_DB_USER:cib_beneficiary}
+    password: ${BENEFICIARY_DB_PASSWORD:}
+  flyway:
+    schemas: cib_beneficiary
+    default-schema: cib_beneficiary
+    create-schemas: true
+
+cib:
+  approval:
+    service-url: ${APPROVAL_SERVICE_URL:http://localhost:8084}
+    signing-secret: ${CIB_APPROVAL_SIGNING_SECRET:}

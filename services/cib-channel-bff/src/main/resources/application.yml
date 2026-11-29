@@ -1,0 +1,28 @@
+server:
+  port: 8081
+  shutdown: graceful
+
+spring:
+  application:
+    name: cib-channel-bff
+
+cib:
+  upstreams:
+    accounts-base-url: ${CIB_ACCOUNTS_BASE_URL:http://127.0.0.1:8085}
+    approvals-base-url: ${CIB_APPROVALS_BASE_URL:http://127.0.0.1:8084}
+    payments-base-url: ${CIB_PAYMENTS_BASE_URL:http://127.0.0.1:8086}
+    liquidity-base-url: ${CIB_LIQUIDITY_BASE_URL:http://127.0.0.1:8087}
+    ai-base-url: ${CIB_AI_BASE_URL:http://127.0.0.1:8089}
+  ai:
+    enabled: ${CIB_AI_ENABLED:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

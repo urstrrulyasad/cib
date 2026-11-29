@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.cib</groupId>
+  <artifactId>cib-nexus-platform</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>CIB Nexus Microservices Reactor</name>
+  <description>Java 25 + Spring Boot 4.0.x pure microservices suite for Corporate &amp; Institutional Banking</description>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.0.2</version>
+    <relativePath/>
+  </parent>
+
+  <properties>
+    <java.version>25</java.version>
+    <maven.compiler.release>25</maven.compiler.release>
+    <spring-cloud.version>2025.0.0</spring-cloud.version>
+    <resilience4j.version>2.3.0</resilience4j.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <modules>
+    <module>platform-web-starter</module>
+    <module>cib-api-gateway</module>
+    <module>cib-channel-bff</module>
+    <module>identity-service</module>
+    <module>corporate-admin-service</module>
+    <module>cib-approval-spring-boot-starter</module>
+    <module>cib-approval-service</module>
+    <module>account-service</module>
+    <module>beneficiary-service</module>
+    <module>pricing-charges-service</module>
+    <module>payroll-service</module>
+    <module>sadad-service</module>
+    <module>payment-orchestration-service</module>
+    <module>liquidity-service</module>
+    <module>trade-finance-service</module>
+  </modules>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-dependencies</artifactId>
+        <version>${spring-cloud.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.github.resilience4j</groupId>
+        <artifactId>resilience4j-bom</artifactId>
+        <version>${resilience4j.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

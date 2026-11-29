@@ -1,0 +1,22 @@
+server:
+  port: 8089
+
+spring:
+  application:
+    name: sadad-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SADAD_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${SADAD_DB_USER:cib_sadad}
+    password: ${SADAD_DB_PASSWORD:}
+  flyway:
+    schemas: cib_sadad
+    default-schema: cib_sadad
+    create-schemas: true
+
+cib:
+  approval:
+    service-url: ${APPROVAL_SERVICE_URL:http://localhost:8084}
+    signing-secret: ${CIB_APPROVAL_SIGNING_SECRET:}

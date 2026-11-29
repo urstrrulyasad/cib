@@ -1,0 +1,22 @@
+server:
+  port: 8092
+
+spring:
+  application:
+    name: trade-finance-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${CIB_DB_USER:cib_app}
+    password: ${CIB_DB_PASSWORD:change_me_in_env}
+  flyway:
+    enabled: true
+    schemas: cib_trade
+    default-schema: cib_trade
+
+cib:
+  approval:
+    service-base-url: ${CIB_APPROVAL_SERVICE_URL:http://localhost:8084}
+    hmac-secret: ${CIB_APPROVAL_SIGNING_SECRET:change-me-in-production}

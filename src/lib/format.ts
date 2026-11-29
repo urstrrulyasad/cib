@@ -49,16 +49,21 @@ export function statusClass(status: string): string {
     case 'EXECUTED':
     case 'ISSUED':
     case 'ACTIVE':
+    case 'APPLIED':
+    case 'VALIDATED':
     case 'CLEAR':
     case 'LOW':
       return 'status-nominal';
     case 'PENDING_APPROVAL':
+    case 'SENT_TO_CBA':
     case 'IN_REVIEW':
     case 'MEDIUM':
     case 'WARNING':
     case 'REVIEW':
       return 'status-warning';
     case 'REJECTED':
+    case 'FAILED':
+    case 'EXPIRED':
     case 'SUSPENDED':
     case 'HIGH':
     case 'CRITICAL':

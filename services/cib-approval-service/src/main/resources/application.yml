@@ -1,0 +1,32 @@
+server:
+  port: 8084
+  shutdown: graceful
+
+spring:
+  application:
+    name: cib-approval-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_APPROVALS_DB_URL:jdbc:postgresql://127.0.0.1:5432/cib_platform?currentSchema=cib_authorization}
+    username: ${CIB_APPROVALS_DB_USER:cib_approval_app}
+    password: ${CIB_APPROVALS_DB_PASSWORD:}
+  flyway:
+    schemas: cib_authorization
+    enabled: ${CIB_APPROVALS_FLYWAY_ENABLED:true}
+
+cib:
+  approval:
+    signing-secret: ${CIB_APPROVAL_SIGNING_SECRET:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

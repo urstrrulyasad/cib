@@ -1,0 +1,27 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: cib-api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: channel-bff-routes
+              uri: ${CIB_BFF_BASE_URL:http://127.0.0.1:8081}
+              predicates:
+                - Path=/api/bff/**,/api/platform/**,/api/cib/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
