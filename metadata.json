@@ -1,0 +1,8 @@
+{
+  "name": "CIB Nexus — Corporate & Institutional Banking",
+  "description": "AI-native Corporate & Institutional Banking platform combining iGTB eMACH.ai and Backbase transaction banking capabilities with a reusable multi-level approval engine and Gemini AI workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

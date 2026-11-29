@@ -90,7 +90,9 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
     body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   const detail = problem['detail'];
   const message =
-    error.status >= 400 && error.status < 500 && typeof detail === 'string' && detail.length <= 300
+    ((error.status >= 400 && error.status < 500) || error.status === 503) &&
+    typeof detail === 'string' &&
+    detail.length <= 300
       ? detail.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || fallback
       : fallback;
   const reference = error.correlationIdHeader ?? problem['correlationId'];
