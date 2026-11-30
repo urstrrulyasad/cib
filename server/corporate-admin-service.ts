@@ -88,6 +88,10 @@ function appendOutbox(params: {
     eventVersion: prevVersion + 1,
     payload: params.payload,
     correlationId: params.correlationId,
+    status: 'PUBLISHED',
+    retryCount: 0,
+    lastError: null,
+    replayedAt: null,
     createdAt: new Date().toISOString(),
   });
 }

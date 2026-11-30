@@ -3,12 +3,15 @@ package com.cib.corporate.controller;
 import com.cib.corporate.security.TenantContextResolver;
 import com.cib.corporate.service.CorporateGovernanceService;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,6 +31,29 @@ public class CorporateAdminController {
       CorporateGovernanceService governanceService) {
     this.tenantResolver = tenantResolver;
     this.governanceService = governanceService;
+  }
+
+  @GetMapping("/features")
+  public Map<String, Object> listFeatureFlags(
+      @RequestHeader("X-Subject-ID") UUID subjectId,
+      @RequestHeader("X-Corporate-ID") UUID corporateId) {
+    var ctx = tenantResolver.resolve(subjectId, corporateId);
+    List<Map<String, Object>> flags = governanceService.listFeatureFlags(ctx.corporateId());
+    return Map.of("corporateId", ctx.corporateId(), "featureFlags", flags);
+  }
+
+  @PutMapping("/features/{featureKey}")
+  public Map<String, Object> updateFeatureFlag(
+      @RequestHeader("X-Subject-ID") UUID subjectId,
+      @RequestHeader("X-Corporate-ID") UUID corporateId,
+      @RequestHeader(value = "X-Correlation-ID", defaultValue = "") String correlationId,
+      @PathVariable String featureKey,
+      @RequestBody Map<String, Object> body) {
+    var ctx = tenantResolver.resolve(subjectId, corporateId);
+    requireAdmin(ctx);
+    boolean enabled = Boolean.TRUE.equals(body.get("enabled"));
+    return governanceService.updateFeatureFlag(
+        ctx.corporateId(), ctx.subjectId(), featureKey, enabled, correlationId);
   }
 
   @PatchMapping("/departments/{departmentId}/parent")

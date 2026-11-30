@@ -8,10 +8,12 @@ import {
   submitToApprovalEngine,
 } from './approval-engine.ts';
 import { assertAccountPermission } from './corporate-admin-service.ts';
+import { emitCorporateNotification } from './phase10-service.ts';
 import {
   accounts,
   beneficiaries,
   billPayments,
+  cbaPostings,
   convertCurrency,
   FX_RATES,
   idempotencyDigests,
@@ -601,6 +603,14 @@ export function applyPaymentClearingCallback(params: {
   }
 
   payment.updatedAt = now;
+  const matchedPosting = cbaPostings.find(
+    (c) => c.corporateId === params.corporateId && c.paymentId === payment.id,
+  );
+  if (matchedPosting) {
+    matchedPosting.reconciliationStatus = params.outcome === 'SETTLED' ? 'MATCHED' : 'FAILED';
+    matchedPosting.reconciledAt = now;
+  }
+
   recordAuditEvent({
     corporateId: params.corporateId,
     actorId: params.actor.id,
@@ -609,7 +619,20 @@ export function applyPaymentClearingCallback(params: {
     resourceType: 'PAYMENT',
     resourceId: payment.id,
     correlationId: params.correlationId,
+    afterPayload: { status: payment.status, cbaDispatchRef: payment.cbaDispatchRef },
     summary: `Payment ${payment.id} clearing callback -> ${payment.status}`,
+  });
+
+  emitCorporateNotification({
+    corporateId: params.corporateId,
+    targetRole: 'MAKER',
+    category: 'SETTLEMENT',
+    severity: params.outcome === 'SETTLED' ? 'INFO' : 'CRITICAL',
+    title: `Clearing ${params.outcome}: ${payment.beneficiaryName}`,
+    message: `${payment.amount.toLocaleString()} ${payment.currency} (${payment.cbaDispatchRef ?? payment.id}) -> ${payment.status}`,
+    resourceType: 'PAYMENT',
+    resourceId: payment.id,
+    correlationId: params.correlationId,
   });
 
   return payment;

@@ -39,7 +39,7 @@ export function SpecsViewerView({ specs }: SpecsViewerViewProps) {
   }, [selectedSlug]);
 
   return (
-    <div className="grid-sidebar-split" style={{ gridTemplateColumns: '320px 1fr' }}>
+    <div className="specs-layout">
       <div className="surface" style={{ padding: 14 }}>
         <div style={{ fontWeight: 600, fontSize: 14, padding: '4px 8px 10px' }}>
           Java 25 &amp; Spring Boot 4.0.x Plan

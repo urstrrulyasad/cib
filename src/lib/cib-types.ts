@@ -620,13 +620,118 @@ export interface AuditEvent {
   id: string;
   corporateId: string;
   actorId: string;
+  actorSubjectId?: string;
   actorName: string;
   action: string;
   resourceType: string;
   resourceId: string;
   correlationId: string;
+  beforeRedacted?: Record<string, unknown> | null;
+  afterRedacted?: Record<string, unknown> | null;
   summary: string;
+  chainIndex?: number;
+  prevEventHash?: string;
+  eventHash?: string;
   createdAt: string;
+}
+
+export interface AuditIntegrityReport {
+  corporateId: string;
+  valid: boolean;
+  checkedCount: number;
+  headHash: string;
+  brokenEventId: string | null;
+  verifiedAt: string;
+}
+
+export interface CbaPostingRecord {
+  id: string;
+  corporateId: string;
+  paymentId: string;
+  idempotencyKey: string;
+  messageStandard: 'pacs.008' | 'pain.001';
+  dispatchRef: string;
+  amount: number;
+  currency: string;
+  debtorIban: string;
+  creditorName: string;
+  creditorIban: string;
+  reconciliationStatus: 'PENDING' | 'MATCHED' | 'FAILED';
+  iso20022Xml: string;
+  createdAt: string;
+  reconciledAt: string | null;
+}
+
+export type NotificationCategory =
+  | 'PENDING_APPROVAL'
+  | 'SETTLEMENT'
+  | 'HIGH_RISK_AI'
+  | 'LIQUIDITY_BREACH'
+  | 'OUTBOX_DLQ';
+
+export interface NotificationAlert {
+  id: string;
+  corporateId: string;
+  targetRole: Role | 'ALL';
+  category: NotificationCategory;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  title: string;
+  message: string;
+  resourceType: string;
+  resourceId: string;
+  correlationId: string;
+  read?: boolean;
+  createdAt: string;
+}
+
+export interface NotificationPreference {
+  corporateId: string;
+  actorId: string;
+  pendingApprovals: boolean;
+  settlements: boolean;
+  highRiskAi: boolean;
+  liquidityBreaches: boolean;
+  updatedAt: string;
+}
+
+export interface ConsolidatedCashReport {
+  corporateId: string;
+  corporateName: string;
+  generatedAt: string;
+  generatedBy: string;
+  entitledAccountCount: number;
+  totalCashUsd: number;
+  currencyPositions: Array<{
+    currency: string;
+    accountCount: number;
+    totalLedger: number;
+    totalAvailable: number;
+    totalHold: number;
+    usdEquivalent: number;
+  }>;
+  approvalCompliance: {
+    totalWorkflows: number;
+    approvedCount: number;
+    rejectedCount: number;
+    expiredCount: number;
+    inReviewCount: number;
+    hmacVerifiedCount: number;
+    tamperAlertCount: number;
+  };
+  settlementSummary: {
+    totalPayments: number;
+    settledPayments: number;
+    sentToCbaCount: number;
+    cbaMessagesGenerated: number;
+    cbaMatchedCount: number;
+  };
+  outboxSummary: {
+    totalEvents: number;
+    publishedCount: number;
+    deadLetterCount: number;
+  };
+  auditIntegrity: AuditIntegrityReport;
+  recentLedgerCount: number;
 }
 
 export interface BootstrapPayload {
@@ -671,6 +776,15 @@ export interface WorkspacePayload {
   approvalRequests: ApprovalRequest[];
   approvalDelegations?: ApprovalDelegation[];
   auditEvents: AuditEvent[];
+  auditIntegrity?: AuditIntegrityReport;
+  cbaPostings?: CbaPostingRecord[];
+  outboxEvents?: OutboxEventRecord[];
+  notifications?: {
+    notifications: NotificationAlert[];
+    unreadCount: number;
+    preferences: NotificationPreference;
+  };
+  featureFlags?: CorporateFeatureFlag[];
 }
 
 export interface ParsedPaymentDraft {
@@ -702,6 +816,13 @@ export interface PredictiveLiquidityResult {
   idleCashIdentifiedUsd: number;
   forecastSummary: string;
   proposals: SweepProposal[];
+}
+
+export interface CopilotDraftProposal {
+  kind: 'PAYMENT' | 'SWEEP';
+  title: string;
+  summary: string;
+  fields: Record<string, string | number>;
 }
 
 export interface IdentityOverview {
@@ -784,11 +905,72 @@ export interface OutboxEventRecord {
   corporateId: string;
   aggregateType: string;
   aggregateId: string;
-  eventType: 'CorporateUpdated' | 'EntitlementChanged';
+  eventType:
+    | 'CorporateUpdated'
+    | 'EntitlementChanged'
+    | 'PaymentApproved'
+    | 'PaymentSettled'
+    | 'PaymentRejected'
+    | 'ApprovalWorkflowStarted'
+    | 'ApprovalExecuted'
+    | 'TradeIssued'
+    | 'SweepExecuted'
+    | 'CbaIso20022Dispatched'
+    | 'DomainAuditRecorded'
+    | 'CorporateFeatureUpdated';
   eventVersion: number;
   payload: Record<string, unknown>;
   correlationId: string;
+  status?: 'PUBLISHED' | 'PENDING' | 'DEAD_LETTER';
+  retryCount?: number;
+  lastError?: string | null;
+  replayedAt?: string | null;
   createdAt: string;
+}
+
+export type CorporateFeatureKey =
+  | 'MENU_ACCOUNTS_VAM'
+  | 'FEAT_VAM_HIERARCHY'
+  | 'MENU_PAYMENTS'
+  | 'FEAT_PAYROLL_BATCHES'
+  | 'FEAT_BILL_PAYMENTS'
+  | 'MENU_APPROVALS'
+  | 'MENU_LIQUIDITY_FX'
+  | 'FEAT_NOTIONAL_POOLING_FX'
+  | 'MENU_TRADE_FINANCE'
+  | 'MENU_AI_STUDIO'
+  | 'FEAT_AI_COPILOT_DRAWER'
+  | 'MENU_OPS_AUDIT_REPORTS'
+  | 'FEAT_CBA_ISO20022'
+  | 'MENU_IDENTITY_MFA'
+  | 'MENU_ARCHITECTURE_SPECS';
+
+export type CorporateFeatureCategory = 'MENU_MODULE' | 'SUB_FEATURE';
+
+export type FeatureFlagPresetId =
+  | 'FULL_ENTERPRISE'
+  | 'CORE_CASH_PAYMENTS'
+  | 'LEAN_SME_TREASURY';
+
+export interface CorporateFeatureFlag {
+  corporateId: string;
+  featureKey: CorporateFeatureKey;
+  menuKey: string;
+  category: CorporateFeatureCategory;
+  displayName: string;
+  description: string;
+  parentFeatureKey: CorporateFeatureKey | null;
+  enabled: boolean;
+  coreRequired: boolean;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface FeatureFlagPresetInfo {
+  id: FeatureFlagPresetId;
+  label: string;
+  description: string;
+  disabledKeys: CorporateFeatureKey[];
 }
 
 export interface CorporateAdminOverview {
@@ -799,5 +981,7 @@ export interface CorporateAdminOverview {
   pendingAdminChanges: AdminChangeProposal[];
   outboxEvents: OutboxEventRecord[];
   entitlementSnapshotVersion: number;
+  featureFlags?: CorporateFeatureFlag[];
 }
+
 

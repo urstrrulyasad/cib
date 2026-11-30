@@ -1,0 +1,35 @@
+server:
+  port: 8094
+  shutdown: graceful
+
+spring:
+  application:
+    name: reporting-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${CIB_DB_USER:cib_app}
+    password: ${CIB_DB_PASSWORD:change_me_in_env}
+  flyway:
+    enabled: true
+    schemas: cib_reporting
+    default-schema: cib_reporting
+
+cib:
+  upstreams:
+    accounts-base-url: ${CIB_ACCOUNTS_BASE_URL:http://127.0.0.1:8085}
+    audit-base-url: ${CIB_AUDIT_BASE_URL:http://127.0.0.1:8093}
+    approvals-base-url: ${CIB_APPROVALS_BASE_URL:http://127.0.0.1:8084}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

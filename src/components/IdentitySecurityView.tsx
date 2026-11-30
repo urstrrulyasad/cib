@@ -483,7 +483,7 @@ export function IdentitySecurityView({ workspace, onNotify }: IdentitySecurityVi
               <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 Refresh Token: {activeTokens.refreshToken.slice(0, 22)}...
               </div>
-              <div className="topbar-actions">
+              <div className="surface-actions">
                 <button
                   type="button"
                   className="btn"

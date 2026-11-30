@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
-import { assertAccountPermission } from './account-vam-service.ts';
 import {
   computeCanonicalDomainHash,
   DomainHttpError,
   recordAuditEvent,
   submitToApprovalEngine,
 } from './approval-engine.ts';
+import { assertAccountPermission } from './corporate-admin-service.ts';
 import {
   accounts,
   convertCurrency,

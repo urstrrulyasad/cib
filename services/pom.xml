@@ -42,6 +42,12 @@
     <module>payment-orchestration-service</module>
     <module>liquidity-service</module>
     <module>trade-finance-service</module>
+    <module>cib-ai-intelligence</module>
+    <module>audit-service</module>
+    <module>reporting-service</module>
+    <module>notification-service</module>
+    <module>core-banking-adapter-service</module>
+    <module>integration-outbox-service</module>
   </modules>
 
   <dependencyManagement>

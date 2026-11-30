@@ -14,11 +14,13 @@ import {
   reservePaymentHoldAtomic,
 } from './account-service.ts';
 import {
+  assertAiConfiguredOrThrow,
   parsePaymentInstruction,
   predictLiquidityAndSweeps,
   runTreasuryCopilot,
   screenPaymentRisk,
   screenTradeDiscrepancy,
+  streamTreasuryCopilot,
 } from './ai-service.ts';
 import {
   computeCanonicalDomainHash,
@@ -61,6 +63,13 @@ import {
   tieredBoundedJsonParser,
 } from './edge-gateway.ts';
 import {
+  applyCorporateFeaturePreset,
+  assertCorporateFeatureEnabled,
+  FEATURE_PRESETS,
+  getCorporateFeatureFlags,
+  updateCorporateFeatureFlag,
+} from './feature-flag-db.ts';
+import {
   assertStepUpIfRequired,
   claimOrSetPassphrase,
   completeOidcMfa,
@@ -95,6 +104,24 @@ import {
   submitBillPayment,
   submitPayrollBatch,
 } from './payment-factory-service.ts';
+import {
+  buildConsolidatedCashReport,
+  dispatchCbaIso20022Posting,
+  exportAuditTrailCsv,
+  exportConsolidatedComplianceCsv,
+  getNotificationPreferences,
+  listCbaPostings,
+  listCorporateOutboxEvents,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  reconcileCbaPosting,
+  replayDeadLetterOutboxEvent,
+  simulateOutboxDeadLetter,
+  subscribeCorporateNotifications,
+  updateNotificationPreferences,
+  verifyAuditHashChain,
+} from './phase10-service.ts';
 import {
   accounts,
   approvalDelegations,
@@ -148,7 +175,6 @@ import type {
   Role,
   SweepExecution,
   TradeDocumentRecord,
-  TradeInstrument,
   TradeInstrumentSubType,
 } from './types.ts';
 
@@ -252,11 +278,59 @@ export function createCibApiRouter(): express.Router {
   router.use(edgeGatewayIngress);
   router.use(tieredBoundedJsonParser);
 
+  // Corporate DB-Backed Module & Feature Flag Enforcement (Fail-Closed)
+  router.use((req: Request, _res: Response, next: NextFunction) => {
+    const p = req.path;
+    const gate = (featureKey: Parameters<typeof assertCorporateFeatureEnabled>[1]) => {
+      const { corporateId } = resolveTenantContext(req);
+      assertCorporateFeatureEnabled(corporateId, featureKey);
+    };
+
+    if (p.startsWith('/cib/v1/accounts/virtual') || p.startsWith('/cib/v1/accounts/receivables')) {
+      gate('FEAT_VAM_HIERARCHY');
+    } else if (p.startsWith('/cib/v1/accounts')) {
+      gate('MENU_ACCOUNTS_VAM');
+    } else if (p.startsWith('/cib/v1/payroll')) {
+      gate('FEAT_PAYROLL_BATCHES');
+    } else if (p.startsWith('/cib/v1/bills')) {
+      gate('FEAT_BILL_PAYMENTS');
+    } else if (p.startsWith('/cib/v1/payments') || p.startsWith('/cib/v1/beneficiaries')) {
+      gate('MENU_PAYMENTS');
+    } else if (p.startsWith('/cib/v1/liquidity/notional-pools') || p.startsWith('/cib/v1/liquidity/fx')) {
+      gate('FEAT_NOTIONAL_POOLING_FX');
+    } else if (p.startsWith('/cib/v1/liquidity')) {
+      gate('MENU_LIQUIDITY_FX');
+    } else if (p.startsWith('/cib/v1/trade')) {
+      gate('MENU_TRADE_FINANCE');
+    } else if (p.startsWith('/cib/v1/ai/copilot')) {
+      gate('FEAT_AI_COPILOT_DRAWER');
+    } else if (p.startsWith('/cib/v1/ai')) {
+      gate('MENU_AI_STUDIO');
+    } else if (p.startsWith('/cib/v1/cba') || p.startsWith('/cib/v1/outbox')) {
+      gate('FEAT_CBA_ISO20022');
+    } else if (
+      p.startsWith('/cib/v1/audit') ||
+      p.startsWith('/cib/v1/reports') ||
+      p.startsWith('/cib/v1/notifications')
+    ) {
+      gate('MENU_OPS_AUDIT_REPORTS');
+    } else if (p.startsWith('/cib/v1/specs')) {
+      gate('MENU_ARCHITECTURE_SPECS');
+    } else if (
+      p.startsWith('/identity/v1/mfa') ||
+      p.startsWith('/identity/v1/sessions') ||
+      p.startsWith('/identity/v1/jwks')
+    ) {
+      gate('MENU_IDENTITY_MFA');
+    }
+    next();
+  });
+
   // REQ-P1-005: Platform Capabilities Endpoint (no internal hostnames or topology)
   router.get('/platform/capabilities', (_req: Request, res: Response) => {
     res.json({
       product: 'CIB Nexus',
-      activePhase: 8,
+      activePhase: 10,
       phase: 10,
       authenticationEnabled: true,
       paymentsEnabled: true,
@@ -287,6 +361,7 @@ export function createCibApiRouter(): express.Router {
         granularAccountLinks: true,
         dualControlAdminMutations: true,
         outboxEvents: true,
+        dbFeatureFlags: true,
       },
       approvalEngine: {
         reusableStarterContract: true,
@@ -323,6 +398,21 @@ export function createCibApiRouter(): express.Router {
         bankGuaranteesAndClaims: true,
         documentVaultAndUcp600Screening: true,
         creditFacilityAndMarginHolds: true,
+      },
+      aiIntelligence: {
+        copilotSseStreaming: true,
+        groundedToolCalling: true,
+        invoiceMultimodalParser: true,
+        fraudSanctionsScreening: true,
+        predictiveLiquiditySweeps: true,
+      },
+      enterpriseOps: {
+        immutableAuditHashChain: true,
+        piiRedactedAudit: true,
+        regulatoryReportingExports: true,
+        reactiveSseNotifications: true,
+        coreBankingIso20022: true,
+        transactionalOutboxDlq: true,
       },
     });
   });
@@ -587,7 +677,12 @@ export function createCibApiRouter(): express.Router {
       approvalPolicies: approvalPolicies.filter((p) => p.corporateId === corporateId),
       approvalRequests: approvalRequests.filter((r) => r.corporateId === corporateId),
       approvalDelegations: approvalDelegations.filter((d) => d.corporateId === corporateId),
-      auditEvents: auditEvents.filter((e) => e.corporateId === corporateId).slice(0, 50),
+      auditEvents: auditEvents.filter((e) => e.corporateId === corporateId).slice(0, 80),
+      auditIntegrity: verifyAuditHashChain(corporateId),
+      cbaPostings: listCbaPostings(corporateId),
+      outboxEvents: listCorporateOutboxEvents(corporateId),
+      notifications: listNotifications(corporateId, actor.id),
+      featureFlags: getCorporateFeatureFlags(corporateId),
     });
   });
 
@@ -1705,7 +1800,54 @@ export function createCibApiRouter(): express.Router {
 
   router.get('/cib/v1/admin/overview', (req: Request, res: Response) => {
     const { corporateId } = resolveTenantContext(req);
-    res.json(getCorporateAdminOverview(corporateId));
+    res.json({
+      ...getCorporateAdminOverview(corporateId),
+      featureFlags: getCorporateFeatureFlags(corporateId),
+    });
+  });
+
+  router.get('/cib/v1/admin/features', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({
+      corporateId,
+      featureFlags: getCorporateFeatureFlags(corporateId),
+      presets: Object.entries(FEATURE_PRESETS).map(([id, meta]) => ({
+        id,
+        label: meta.label,
+        description: meta.description,
+        disabledKeys: Array.from(meta.disabled),
+      })),
+    });
+  });
+
+  router.put('/cib/v1/admin/features/:featureKey', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.enabled !== 'boolean') {
+      throw new DomainHttpError(400, 'Request body must include boolean "enabled"');
+    }
+    const updated = updateCorporateFeatureFlag({
+      corporateId,
+      actor,
+      featureKey: paramStr(req.params.featureKey),
+      enabled: body.enabled,
+      correlationId,
+    });
+    res.json({ corporateId, featureFlags: updated });
+  });
+
+  router.post('/cib/v1/admin/features/preset', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const updated = applyCorporateFeaturePreset({
+      corporateId,
+      actor,
+      presetId: String(body.presetId ?? ''),
+      correlationId,
+    });
+    res.json({ corporateId, featureFlags: updated });
   });
 
   router.post('/cib/v1/admin/entities', (req: Request, res: Response) => {
@@ -1856,6 +1998,213 @@ export function createCibApiRouter(): express.Router {
     res.status(202).json(result);
   });
 
+  // --- Phase 10: WORM Audit Chain, Regulatory Reporting, Reactive SSE Alerts, CBA ISO 20022 & Outbox DLQ ---
+
+  router.get('/cib/v1/audit/events', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    const limit = Math.max(1, Math.min(250, Number(req.query.limit) || 100));
+    res.json({
+      corporateId,
+      events: auditEvents.filter((e) => e.corporateId === corporateId).slice(0, limit),
+      integrity: verifyAuditHashChain(corporateId),
+    });
+  });
+
+  router.post('/cib/v1/audit/verify-chain', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json(verifyAuditHashChain(corporateId));
+  });
+
+  router.get('/cib/v1/audit/export', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    const format = String(req.query.format ?? 'csv').toLowerCase();
+    if (format === 'json') {
+      const integrity = verifyAuditHashChain(corporateId);
+      const events = auditEvents.filter((e) => e.corporateId === corporateId);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="cib-audit-worm-${corporateId}.json"`,
+      );
+      res.json({ corporateId, integrity, events });
+      return;
+    }
+    const exported = exportAuditTrailCsv(corporateId);
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.body);
+  });
+
+  router.get('/cib/v1/reports/consolidated', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const entitledAccounts = getEntitledAccounts(corporateId, actor);
+    res.json(buildConsolidatedCashReport({ corporateId, actor, entitledAccounts }));
+  });
+
+  router.get('/cib/v1/reports/compliance/export', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const entitledAccounts = getEntitledAccounts(corporateId, actor);
+    const exported = exportConsolidatedComplianceCsv({ corporateId, actor, entitledAccounts });
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.body);
+  });
+
+  // REQ-P10-003: Reactive SSE Notifications Stream (< 1s event push)
+  router.get('/bff/v1/notifications/stream', (req: Request, res: Response) => {
+    const correlationId = (res.locals.correlationId as string) || crypto.randomUUID();
+    const { corporateId, actor } = resolveTenantContext(req);
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const initial = listNotifications(corporateId, actor.id);
+    writeEvent('connected', {
+      corporateId,
+      actorId: actor.id,
+      unreadCount: initial.unreadCount,
+      correlationId,
+    });
+
+    const unsubscribe = subscribeCorporateNotifications(corporateId, actor.id, (alert) => {
+      writeEvent('alert', { ...alert, read: false });
+    });
+
+    const heartbeat = setInterval(() => {
+      res.write(': ping\n\n');
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      res.end();
+    });
+  });
+
+  router.get('/cib/v1/notifications', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    res.json(listNotifications(corporateId, actor.id));
+  });
+
+  router.post('/cib/v1/notifications/read-all', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const updatedCount = markAllNotificationsRead(corporateId, actor.id);
+    res.json({ updatedCount, ...listNotifications(corporateId, actor.id) });
+  });
+
+  router.post('/cib/v1/notifications/:id/read', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const updated = markNotificationRead(corporateId, actor.id, paramStr(req.params.id));
+    res.json(updated);
+  });
+
+  router.put('/cib/v1/notifications/preferences', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prefs = updateNotificationPreferences({
+      corporateId,
+      actor,
+      pendingApprovals:
+        typeof body.pendingApprovals === 'boolean' ? body.pendingApprovals : undefined,
+      settlements: typeof body.settlements === 'boolean' ? body.settlements : undefined,
+      highRiskAi: typeof body.highRiskAi === 'boolean' ? body.highRiskAi : undefined,
+      liquidityBreaches:
+        typeof body.liquidityBreaches === 'boolean' ? body.liquidityBreaches : undefined,
+    });
+    res.json(prefs);
+  });
+
+  router.get('/cib/v1/notifications/preferences', (req: Request, res: Response) => {
+    const { corporateId, actor } = resolveTenantContext(req);
+    res.json(getNotificationPreferences(corporateId, actor.id));
+  });
+
+  router.get('/cib/v1/cba/postings', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({ corporateId, postings: listCbaPostings(corporateId) });
+  });
+
+  router.post('/cib/v1/cba/postings/dispatch', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    if (!['CHECKER', 'TREASURER', 'CORP_ADMIN', 'MAKER'].includes(actor.role)) {
+      throw new DomainHttpError(403, 'Role cannot inspect or dispatch ISO 20022 core postings');
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const paymentId = String(body.paymentId ?? '').trim();
+    const payment = payments.find((p) => p.id === paymentId && p.corporateId === corporateId);
+    if (!payment) {
+      throw new DomainHttpError(404, 'Payment order not found');
+    }
+    if (payment.status !== 'SETTLED' && payment.status !== 'SENT_TO_CBA' && payment.status !== 'APPROVED') {
+      throw new DomainHttpError(
+        409,
+        `Payment ${payment.id} must be approved before generating Core Banking ISO 20022 dispatch`,
+      );
+    }
+    const std = body.messageStandard === 'pain.001' ? 'pain.001' : 'pacs.008';
+    const posting = dispatchCbaIso20022Posting({
+      corporateId,
+      payment,
+      messageStandard: std,
+      correlationId,
+    });
+    res.status(201).json(posting);
+  });
+
+  router.post('/cib/v1/cba/postings/:id/reconcile', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const status = body.status === 'FAILED' ? 'FAILED' : 'MATCHED';
+    const posting = reconcileCbaPosting({
+      corporateId,
+      actor,
+      postingId: paramStr(req.params.id),
+      status,
+      correlationId,
+    });
+    res.json(posting);
+  });
+
+  router.get('/cib/v1/outbox/events', (req: Request, res: Response) => {
+    const { corporateId } = resolveTenantContext(req);
+    res.json({ corporateId, events: listCorporateOutboxEvents(corporateId) });
+  });
+
+  router.post('/cib/v1/outbox/events/:id/simulate-dlq', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ev = simulateOutboxDeadLetter({
+      corporateId,
+      actor,
+      eventId: paramStr(req.params.id),
+      reason: typeof body.reason === 'string' ? body.reason : undefined,
+      correlationId,
+    });
+    res.json(ev);
+  });
+
+  router.post('/cib/v1/outbox/events/:id/replay', (req: Request, res: Response) => {
+    const correlationId = res.locals.correlationId as string;
+    const { corporateId, actor } = resolveTenantContext(req);
+    const result = replayDeadLetterOutboxEvent({
+      corporateId,
+      actor,
+      eventId: paramStr(req.params.id),
+      correlationId,
+    });
+    res.json(result);
+  });
+
   // Read phased docs/plan markdown safely
   router.get('/cib/v1/specs/:slug', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -1898,6 +2247,7 @@ export function createCibApiRouter(): express.Router {
         : [];
       const result = await runTreasuryCopilot({
         corporateId,
+        actorId: actor.id,
         actorName: actor.name,
         actorRole: actor.role,
         message,
@@ -1906,6 +2256,69 @@ export function createCibApiRouter(): express.Router {
       res.json(result);
     } catch (err) {
       next(err);
+    }
+  });
+
+  // Phase 9: Server-Sent Events (SSE) Streaming Copilot Endpoint (REQ-P9-002, REQ-P9-011)
+  router.post('/cib/v1/ai/copilot/stream', async (req: Request, res: Response, next: NextFunction) => {
+    const correlationId = (res.locals.correlationId as string) || crypto.randomUUID();
+    try {
+      const { corporateId, actor } = resolveTenantContext(req);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const message = String(body.message ?? '').trim();
+      if (!message) {
+        throw new DomainHttpError(400, 'Enter a question for the Treasury Copilot');
+      }
+      assertAiConfiguredOrThrow();
+
+      const history = Array.isArray(body.history)
+        ? body.history
+            .filter(
+              (h): h is { role: 'user' | 'model'; text: string } =>
+                Boolean(h) &&
+                (h.role === 'user' || h.role === 'model') &&
+                typeof h.text === 'string',
+            )
+            .slice(-8)
+        : [];
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      const writeSse = (event: string, data: unknown) => {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      await streamTreasuryCopilot(
+        {
+          corporateId,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role,
+          message,
+          history,
+        },
+        {
+          onMeta: (meta) => writeSse('meta', meta),
+          onChunk: (text) => writeSse('chunk', { text }),
+        },
+      );
+
+      writeSse('done', { correlationId });
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        next(err);
+        return;
+      }
+      const status = err instanceof DomainHttpError ? err.status : 503;
+      const detail = err instanceof Error ? err.message : 'AI stream interrupted';
+      res.write(`event: error\ndata: ${JSON.stringify({ status, detail, correlationId })}\n\n`);
+      res.end();
     }
   });
 

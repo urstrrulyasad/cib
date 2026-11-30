@@ -12,6 +12,7 @@ import type {
   BeneficiaryRecord,
   BillPaymentOrder,
   BootstrapPayload,
+  CopilotDraftProposal,
   Corporate,
   CorporateAdminOverview,
   CorporateMember,
@@ -744,8 +745,8 @@ export function runAiCopilot(
   actorId: string,
   message: string,
   history: Array<{ role: 'user' | 'model'; text: string }>,
-): Promise<{ reply: string; toolsUsed: string[] }> {
-  return fetchApiJson<{ reply: string; toolsUsed: string[] }>(
+): Promise<{ reply: string; toolsUsed: string[]; draftProposals?: CopilotDraftProposal[] }> {
+  return fetchApiJson<{ reply: string; toolsUsed: string[]; draftProposals?: CopilotDraftProposal[] }>(
     '/api/cib/v1/ai/copilot',
     {
       method: 'POST',
@@ -754,6 +755,96 @@ export function runAiCopilot(
     },
     25000,
   );
+}
+
+export async function streamAiCopilot(
+  corporateId: string,
+  actorId: string,
+  message: string,
+  history: Array<{ role: 'user' | 'model'; text: string }>,
+  callbacks: {
+    onMeta?: (meta: { toolsUsed: string[]; draftProposals: CopilotDraftProposal[] }) => void;
+    onChunk: (delta: string) => void;
+  },
+): Promise<void> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 35000);
+  try {
+    const response = await fetch('/api/cib/v1/ai/copilot/stream', {
+      method: 'POST',
+      headers: tenantHeaders(corporateId, actorId),
+      body: JSON.stringify({ message, history }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      let detail = `Treasury Copilot request failed (${response.status})`;
+      try {
+        const parsed = JSON.parse(errText) as { detail?: string; title?: string };
+        detail = parsed.detail || parsed.title || detail;
+      } catch {
+        if (errText) detail = errText;
+      }
+      throw new Error(detail);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('Streaming response body unavailable');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const processEventBlock = (block: string) => {
+      const lines = block.split('\n');
+      let eventType = 'message';
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventType = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      const dataStr = dataLines.join('\n');
+      if (!dataStr) return;
+
+      const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+      if (eventType === 'meta') {
+        callbacks.onMeta?.({
+          toolsUsed: Array.isArray(parsed.toolsUsed) ? parsed.toolsUsed.map(String) : [],
+          draftProposals: Array.isArray(parsed.draftProposals)
+            ? (parsed.draftProposals as CopilotDraftProposal[])
+            : [],
+        });
+      } else if (eventType === 'chunk') {
+        if (typeof parsed.text === 'string') {
+          callbacks.onChunk(parsed.text);
+        }
+      } else if (eventType === 'error') {
+        throw new Error(String(parsed.detail ?? 'AI stream interrupted'));
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIdx = buffer.indexOf('\n\n');
+      while (sepIdx >= 0) {
+        const block = buffer.slice(0, sepIdx).trim();
+        buffer = buffer.slice(sepIdx + 2);
+        if (block) processEventBlock(block);
+        sepIdx = buffer.indexOf('\n\n');
+      }
+    }
+    const trailing = buffer.trim();
+    if (trailing) processEventBlock(trailing);
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
 export function parsePaymentWithAi(
@@ -1122,4 +1213,280 @@ export function proposeAccountLinkMutation(
     body: JSON.stringify(payload),
   });
 }
+
+// --- Phase 10: WORM Audit Chain, Consolidated Reporting, Reactive SSE Alerts, CBA ISO 20022 & Outbox DLQ ---
+
+export function verifyAuditChainApi(
+  corporateId: string,
+  actorId: string,
+): Promise<import('./cib-types').AuditIntegrityReport> {
+  return fetchApiJson('/api/cib/v1/audit/verify-chain', {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({}),
+  });
+}
+
+export async function exportAuditTrailFile(
+  corporateId: string,
+  actorId: string,
+  format: 'csv' | 'json',
+): Promise<{ filename: string; content: string }> {
+  const response = await fetch(`/api/cib/v1/audit/export?format=${format}`, {
+    headers: tenantHeaders(corporateId, actorId),
+  });
+  if (!response.ok) {
+    throw new Error(`Audit export failed (${response.status})`);
+  }
+  const content = await response.text();
+  return {
+    filename: `cib-audit-worm-${corporateId}.${format}`,
+    content,
+  };
+}
+
+export function fetchConsolidatedReportApi(
+  corporateId: string,
+  actorId: string,
+): Promise<import('./cib-types').ConsolidatedCashReport> {
+  return fetchApiJson('/api/cib/v1/reports/consolidated', {
+    headers: tenantHeaders(corporateId, actorId),
+  });
+}
+
+export async function exportComplianceReportCsvApi(
+  corporateId: string,
+  actorId: string,
+): Promise<{ filename: string; content: string }> {
+  const response = await fetch('/api/cib/v1/reports/compliance/export', {
+    headers: tenantHeaders(corporateId, actorId),
+  });
+  if (!response.ok) {
+    throw new Error(`Compliance report export failed (${response.status})`);
+  }
+  const content = await response.text();
+  return {
+    filename: `cib-consolidated-compliance-${corporateId}.csv`,
+    content,
+  };
+}
+
+export function dispatchCbaPostingApi(
+  corporateId: string,
+  actorId: string,
+  paymentId: string,
+  messageStandard: 'pacs.008' | 'pain.001',
+): Promise<import('./cib-types').CbaPostingRecord> {
+  return fetchApiJson('/api/cib/v1/cba/postings/dispatch', {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({ paymentId, messageStandard }),
+  });
+}
+
+export function reconcileCbaPostingApi(
+  corporateId: string,
+  actorId: string,
+  postingId: string,
+  status: 'MATCHED' | 'FAILED',
+): Promise<import('./cib-types').CbaPostingRecord> {
+  return fetchApiJson(`/api/cib/v1/cba/postings/${encodeURIComponent(postingId)}/reconcile`, {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function simulateOutboxDlqApi(
+  corporateId: string,
+  actorId: string,
+  eventId: string,
+  reason?: string,
+): Promise<import('./cib-types').OutboxEventRecord> {
+  return fetchApiJson(`/api/cib/v1/outbox/events/${encodeURIComponent(eventId)}/simulate-dlq`, {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function replayOutboxDlqApi(
+  corporateId: string,
+  actorId: string,
+  eventId: string,
+): Promise<{ event: import('./cib-types').OutboxEventRecord; idempotentDuplicate: boolean }> {
+  return fetchApiJson(`/api/cib/v1/outbox/events/${encodeURIComponent(eventId)}/replay`, {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({}),
+  });
+}
+
+export function markNotificationReadApi(
+  corporateId: string,
+  actorId: string,
+  notificationId: string,
+): Promise<import('./cib-types').NotificationAlert> {
+  return fetchApiJson(`/api/cib/v1/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({}),
+  });
+}
+
+export function markAllNotificationsReadApi(
+  corporateId: string,
+  actorId: string,
+): Promise<{
+  updatedCount: number;
+  notifications: import('./cib-types').NotificationAlert[];
+  unreadCount: number;
+}> {
+  return fetchApiJson('/api/cib/v1/notifications/read-all', {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({}),
+  });
+}
+
+export function updateNotificationPreferencesApi(
+  corporateId: string,
+  actorId: string,
+  payload: Partial<
+    Pick<
+      import('./cib-types').NotificationPreference,
+      'pendingApprovals' | 'settlements' | 'highRiskAi' | 'liquidityBreaches'
+    >
+  >,
+): Promise<import('./cib-types').NotificationPreference> {
+  return fetchApiJson('/api/cib/v1/notifications/preferences', {
+    method: 'PUT',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function subscribeNotificationStream(
+  corporateId: string,
+  actorId: string,
+  callbacks: {
+    onConnected?: () => void;
+    onAlert: (alert: import('./cib-types').NotificationAlert) => void;
+    onStatusChange?: (connected: boolean) => void;
+  },
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  async function connect() {
+    try {
+      const response = await fetch('/api/bff/v1/notifications/stream', {
+        method: 'GET',
+        headers: tenantHeaders(corporateId, actorId),
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        callbacks.onStatusChange?.(false);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const dispatchBlock = (block: string) => {
+        const lines = block.split('\n');
+        let eventType = 'message';
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith(':')) continue;
+          if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        const raw = dataLines.join('\n');
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as unknown;
+        if (eventType === 'connected') {
+          callbacks.onStatusChange?.(true);
+          callbacks.onConnected?.();
+        } else if (eventType === 'alert') {
+          callbacks.onAlert(parsed as import('./cib-types').NotificationAlert);
+        }
+      };
+
+      while (!stopped) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf('\n\n');
+        while (idx >= 0) {
+          const block = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 2);
+          if (block) dispatchBlock(block);
+          idx = buffer.indexOf('\n\n');
+        }
+      }
+    } catch {
+      if (!stopped) {
+        callbacks.onStatusChange?.(false);
+      }
+    }
+  }
+
+  void connect();
+  return () => {
+    stopped = true;
+    controller.abort();
+    callbacks.onStatusChange?.(false);
+  };
+}
+
+export function fetchCorporateFeatures(
+  corporateId: string,
+  actorId: string,
+): Promise<{
+  corporateId: string;
+  featureFlags: import('./cib-types').CorporateFeatureFlag[];
+  presets: import('./cib-types').FeatureFlagPresetInfo[];
+}> {
+  return fetchApiJson('/api/cib/v1/admin/features', {
+    headers: tenantHeaders(corporateId, actorId),
+  });
+}
+
+export function updateCorporateFeatureFlagApi(
+  corporateId: string,
+  actorId: string,
+  featureKey: import('./cib-types').CorporateFeatureKey,
+  enabled: boolean,
+): Promise<{
+  corporateId: string;
+  featureFlags: import('./cib-types').CorporateFeatureFlag[];
+}> {
+  return fetchApiJson(`/api/cib/v1/admin/features/${encodeURIComponent(featureKey)}`, {
+    method: 'PUT',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function applyCorporateFeaturePresetApi(
+  corporateId: string,
+  actorId: string,
+  presetId: import('./cib-types').FeatureFlagPresetId,
+): Promise<{
+  corporateId: string;
+  featureFlags: import('./cib-types').CorporateFeatureFlag[];
+}> {
+  return fetchApiJson('/api/cib/v1/admin/features/preset', {
+    method: 'POST',
+    headers: tenantHeaders(corporateId, actorId),
+    body: JSON.stringify({ presetId }),
+  });
+}
+
+
 

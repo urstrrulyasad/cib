@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiErrorMessage } from '../lib/api-error';
 import {
   createNewIdempotencyKey,
@@ -21,12 +21,14 @@ import type {
   PaymentQuote,
   WorkspacePayload,
 } from '../lib/cib-types';
-import { formatDateTime, formatMoney, riskLabel, statusClass } from '../lib/format';
+import { formatDateTime, formatMoney, isFeatureEnabled, riskLabel, statusClass } from '../lib/format';
 
 interface PaymentsFactoryViewProps {
   workspace: WorkspacePayload;
   markets: Market[];
   aiConfigured: boolean;
+  externalDraft?: ParsedPaymentDraft | null;
+  onClearExternalDraft?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (kind: 'success' | 'error', text: string) => void;
   onNavigateApprovals: () => void;
@@ -44,6 +46,8 @@ export function PaymentsFactoryView({
   workspace,
   markets,
   aiConfigured,
+  externalDraft,
+  onClearExternalDraft,
   onRefresh,
   onNotify,
   onNavigateApprovals,
@@ -58,9 +62,19 @@ export function PaymentsFactoryView({
     billPayments = [],
     corporate,
     actor,
+    featureFlags,
   } = workspace;
 
+  const payrollEnabled = isFeatureEnabled(featureFlags, 'FEAT_PAYROLL_BATCHES');
+  const billersEnabled = isFeatureEnabled(featureFlags, 'FEAT_BILL_PAYMENTS');
+
   const [subTab, setSubTab] = useState<FactorySubTab>('WIRE');
+
+  useEffect(() => {
+    if ((subTab === 'PAYROLL' && !payrollEnabled) || (subTab === 'BILLERS' && !billersEnabled)) {
+      setSubTab('WIRE');
+    }
+  }, [billersEnabled, payrollEnabled, subTab]);
 
   // Natural-language & Invoice AI parser state
   const [nlPrompt, setNlPrompt] = useState('');
@@ -123,6 +137,27 @@ export function PaymentsFactoryView({
     (v) => v.masterAccountId === (selectedAccount?.id ?? '') && v.status === 'ACTIVE',
   );
   const activeBeneficiaries = beneficiaries.filter((b) => b.status === 'ACTIVE');
+
+  useEffect(() => {
+    if (!externalDraft) return;
+    setSubTab('WIRE');
+    setParseResult(externalDraft);
+    const matchedAcc =
+      accounts.find((a) => a.currency === externalDraft.currency) ??
+      accounts.find((a) => a.country === externalDraft.fromCountry) ??
+      accounts[0];
+    if (matchedAcc) setFromAccountId(matchedAcc.id);
+    if (externalDraft.toCountry) setToCountry(externalDraft.toCountry);
+    setPaymentType(externalDraft.type);
+    if (externalDraft.amount > 0) setAmount(String(externalDraft.amount));
+    if (externalDraft.beneficiaryName) setBeneficiaryName(externalDraft.beneficiaryName);
+    if (externalDraft.beneficiaryIban) setBeneficiaryIban(externalDraft.beneficiaryIban);
+    if (externalDraft.purpose) setPurpose(externalDraft.purpose);
+    setSelectedBeneficiaryId('');
+    setLockedQuote(null);
+    setRiskDossier(null);
+    onClearExternalDraft?.();
+  }, [accounts, externalDraft, onClearExternalDraft]);
 
   function handleSelectAllowlistBeneficiary(benId: string) {
     setSelectedBeneficiaryId(benId);
@@ -426,20 +461,24 @@ export function PaymentsFactoryView({
             >
               Beneficiary Allowlist ({beneficiaries.length})
             </button>
-            <button
-              type="button"
-              className={subTab === 'PAYROLL' ? 'active' : ''}
-              onClick={() => setSubTab('PAYROLL')}
-            >
-              Payroll Batch (WPS SIF · {payrollBatches.length})
-            </button>
-            <button
-              type="button"
-              className={subTab === 'BILLERS' ? 'active' : ''}
-              onClick={() => setSubTab('BILLERS')}
-            >
-              Regional Billers (SADAD · {billPayments.length})
-            </button>
+            {payrollEnabled && (
+              <button
+                type="button"
+                className={subTab === 'PAYROLL' ? 'active' : ''}
+                onClick={() => setSubTab('PAYROLL')}
+              >
+                Payroll Batch (WPS SIF · {payrollBatches.length})
+              </button>
+            )}
+            {billersEnabled && (
+              <button
+                type="button"
+                className={subTab === 'BILLERS' ? 'active' : ''}
+                onClick={() => setSubTab('BILLERS')}
+              >
+                Regional Billers (SADAD · {billPayments.length})
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -798,10 +837,8 @@ export function PaymentsFactoryView({
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div
+                    className="split-inline"
                     style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: 12,
                       padding: 12,
                       background: 'var(--bg-subtle)',
                       borderRadius: 6,

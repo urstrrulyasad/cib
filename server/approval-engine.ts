@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
 import {
+  appendChainedAuditEvent,
+  appendUnifiedOutboxEvent,
+  dispatchCbaIso20022Posting,
+  emitCorporateNotification,
+} from './phase10-service.ts';
+import {
   accounts,
   approvalDelegations,
   approvalPolicies,
   approvalRequests,
-  auditEvents,
   beneficiaries,
   billPayments,
   fxConversionDeals,
@@ -404,10 +409,11 @@ export function recordAuditEvent(params: {
   resourceType: string;
   resourceId: string;
   correlationId: string;
+  beforePayload?: Record<string, unknown> | null;
+  afterPayload?: Record<string, unknown> | null;
   summary: string;
 }): void {
-  auditEvents.unshift({
-    id: `aud-${crypto.randomUUID().slice(0, 8)}`,
+  const evt = appendChainedAuditEvent({
     corporateId: params.corporateId,
     actorId: params.actorId,
     actorName: params.actorName,
@@ -415,9 +421,26 @@ export function recordAuditEvent(params: {
     resourceType: params.resourceType,
     resourceId: params.resourceId,
     correlationId: params.correlationId,
+    beforePayload: params.beforePayload,
+    afterPayload: params.afterPayload,
     summary: params.summary,
-    createdAt: new Date().toISOString(),
   });
+
+  if (!params.action.startsWith('OUTBOX_')) {
+    appendUnifiedOutboxEvent({
+      corporateId: params.corporateId,
+      aggregateType: params.resourceType,
+      aggregateId: params.resourceId,
+      eventType: 'DomainAuditRecorded',
+      payload: {
+        auditId: evt.id,
+        action: params.action,
+        chainIndex: evt.chainIndex,
+        eventHash: evt.eventHash,
+      },
+      correlationId: params.correlationId,
+    });
+  }
 }
 
 export interface SubmitApprovalParams {
@@ -513,8 +536,40 @@ export function submitToApprovalEngine(params: SubmitApprovalParams): ApprovalRe
     resourceType: params.domain,
     resourceId: params.entityId,
     correlationId: params.correlationId,
+    afterPayload: {
+      approvalId: request.id,
+      amount: params.amount,
+      currency: params.currency,
+      policyId: policy.id,
+    },
     summary: `Routed ${params.domain} (${params.entityId}) under frozen snapshot "${policy.name}" (SLA ${slaMinutes}m)`,
   });
+
+  emitCorporateNotification({
+    corporateId: params.corporateId,
+    targetRole: request.stages[0]?.requiredRole ?? 'CHECKER',
+    category: 'PENDING_APPROVAL',
+    severity: 'INFO',
+    title: `Approval Required: ${params.domain.replace(/_/g, ' ')}`,
+    message: params.summary,
+    resourceType: params.domain,
+    resourceId: params.entityId,
+    correlationId: params.correlationId,
+  });
+
+  if (params.aiRiskDossier && params.aiRiskDossier.riskLevel === 'HIGH') {
+    emitCorporateNotification({
+      corporateId: params.corporateId,
+      targetRole: 'TREASURER',
+      category: 'HIGH_RISK_AI',
+      severity: 'CRITICAL',
+      title: `High-Risk AI Alert (${params.aiRiskDossier.riskScore}/100)`,
+      message: `${params.summary} — ${params.aiRiskDossier.summaryRationale}`,
+      resourceType: params.domain,
+      resourceId: params.entityId,
+      correlationId: params.correlationId,
+    });
+  }
 
   return request;
 }
@@ -1049,6 +1104,12 @@ function executeDomainCallback(
             { state: 'SETTLED', at: now, note: `Settled cleanly (${cbaRef})` },
           ];
         }
+        dispatchCbaIso20022Posting({
+          corporateId: payment.corporateId,
+          payment,
+          reconciliationStatus: payment.deferredClearing ? 'PENDING' : 'MATCHED',
+          correlationId,
+        });
       } else {
         if (account) {
           account.holdAmount = Math.max(0, Math.round((account.holdAmount - totalDebit) * 100) / 100);
@@ -1421,7 +1482,24 @@ function executeDomainCallback(
     resourceType: request.domain,
     resourceId: request.entityId,
     correlationId,
+    afterPayload: {
+      approvalId: request.id,
+      outcome,
+      callbackVerified: request.callbackVerified,
+    },
     summary: `${outcome} (sig ${signature.slice(0, 10)}…): ${request.summary}`,
+  });
+
+  emitCorporateNotification({
+    corporateId: request.corporateId,
+    targetRole: 'MAKER',
+    category: 'SETTLEMENT',
+    severity: outcome === 'APPROVED' ? 'INFO' : 'WARNING',
+    title: `${request.domain.replace(/_/g, ' ')} ${outcome === 'APPROVED' ? 'Executed' : 'Rejected'}`,
+    message: `${request.summary} (${outcome.toLowerCase()} by ${finalActor.name})`,
+    resourceType: request.domain,
+    resourceId: request.entityId,
+    correlationId,
   });
 }
 

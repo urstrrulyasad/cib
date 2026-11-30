@@ -1,10 +1,17 @@
 import type { FxRate, WorkspacePayload } from '../lib/cib-types';
-import { formatCompactUsd, formatDateTime, formatMoney, statusClass, toUsd } from '../lib/format';
+import {
+  formatCompactUsd,
+  formatDateTime,
+  formatMoney,
+  isFeatureEnabled,
+  statusClass,
+  toUsd,
+} from '../lib/format';
 
 interface TreasuryHubViewProps {
   workspace: WorkspacePayload;
   fxRates: FxRate[];
-  onNavigate: (tab: 'approvals' | 'payments' | 'liquidity' | 'accounts') => void;
+  onNavigate: (tab: 'approvals' | 'payments' | 'liquidity' | 'accounts' | 'admin') => void;
   onOpenCopilot: () => void;
 }
 
@@ -16,7 +23,19 @@ export function TreasuryHubView({
   onNavigate,
   onOpenCopilot,
 }: TreasuryHubViewProps) {
-  const { kpis, accounts, approvalRequests, payments, auditEvents } = workspace;
+  const { kpis, accounts, approvalRequests, payments, auditEvents, corporate, actor, featureFlags } =
+    workspace;
+
+  const accountsEnabled = isFeatureEnabled(featureFlags, 'MENU_ACCOUNTS_VAM');
+  const paymentsEnabled = isFeatureEnabled(featureFlags, 'MENU_PAYMENTS');
+  const approvalsEnabled = isFeatureEnabled(featureFlags, 'MENU_APPROVALS');
+  const liquidityEnabled = isFeatureEnabled(featureFlags, 'MENU_LIQUIDITY_FX');
+  const copilotEnabled = isFeatureEnabled(featureFlags, 'FEAT_AI_COPILOT_DRAWER');
+  const canManageModules = actor.role === 'CORP_ADMIN' || actor.role === 'TREASURER';
+  const enabledModulesCount = (featureFlags ?? []).filter(
+    (f) => f.category === 'MENU_MODULE' && f.enabled,
+  ).length;
+  const totalModulesCount = (featureFlags ?? []).filter((f) => f.category === 'MENU_MODULE').length;
 
   // Aggregate cash by currency in USD equivalent for the custom SVG stacked bar
   const currencyTotalsMap = new Map<string, { currency: string; native: number; usd: number }>();
@@ -41,13 +60,58 @@ export function TreasuryHubView({
 
   return (
     <>
+      {/* Executive Entity Context Banner */}
+      <section className="executive-hero" aria-label="Corporate treasury workspace summary">
+        <div style={{ minWidth: 0 }}>
+          <h1 className="executive-hero-title">{corporate.name}</h1>
+          <div className="executive-hero-meta">
+            <span className="tabular-nums">{corporate.code}</span>
+            <span>·</span>
+            <span className="tabular-nums">{corporate.cifReference}</span>
+            <span>·</span>
+            <span>
+              {corporate.country} / Base {corporate.baseCurrency}
+            </span>
+            <span>·</span>
+            <span>
+              Acting as <strong>{actor.name}</strong> ({actor.role})
+            </span>
+            {totalModulesCount > 0 && (
+              <>
+                <span>·</span>
+                <span className="tabular-nums">
+                  {enabledModulesCount}/{totalModulesCount} menus active
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="surface-actions">
+          {paymentsEnabled && (
+            <button type="button" className="btn btn-primary" onClick={() => onNavigate('payments')}>
+              + New Payment
+            </button>
+          )}
+          {canManageModules && (
+            <button type="button" className="btn" onClick={() => onNavigate('admin')}>
+              Configure Modules
+            </button>
+          )}
+          {copilotEnabled && (
+            <button type="button" className="btn" onClick={onOpenCopilot}>
+              Ask Copilot
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* 4-Column Consolidated Treasury KPI Strip */}
       <div className="kpi-grid">
         <div className="kpi-cell">
           <div className="kpi-label">Consolidated Ledger Cash</div>
           <div className="kpi-value">{formatMoney(kpis.totalCashUsd, 'USD')}</div>
           <div className="kpi-meta">
-            {accounts.length} physical accounts · Base {workspace.corporate.baseCurrency}
+            {accounts.length} physical accounts · Base {corporate.baseCurrency}
           </div>
         </div>
         <div className="kpi-cell">
@@ -59,7 +123,7 @@ export function TreasuryHubView({
           <div className="kpi-label">Pending Workflow Approvals</div>
           <div className="kpi-value">{kpis.pendingApprovalsCount}</div>
           <div className="kpi-meta">
-            {pendingApprovals.length > 0 ? (
+            {pendingApprovals.length > 0 && approvalsEnabled ? (
               <button
                 type="button"
                 className="btn"
@@ -68,6 +132,8 @@ export function TreasuryHubView({
               >
                 Review Inbox
               </button>
+            ) : pendingApprovals.length > 0 ? (
+              `${pendingApprovals.length} workflow items queued`
             ) : (
               'All workflows settled'
             )}
@@ -89,14 +155,20 @@ export function TreasuryHubView({
               Real-time consolidated USD-equivalent position across operating and Nostro pools
             </p>
           </div>
-          <div className="topbar-actions">
-            <button type="button" className="btn" onClick={() => onNavigate('liquidity')}>
-              Liquidity &amp; FX
-            </button>
-            <button type="button" className="btn btn-primary" onClick={onOpenCopilot}>
-              Ask Treasury Copilot
-            </button>
-          </div>
+          {(liquidityEnabled || copilotEnabled) && (
+            <div className="surface-actions">
+              {liquidityEnabled && (
+                <button type="button" className="btn" onClick={() => onNavigate('liquidity')}>
+                  Liquidity &amp; FX
+                </button>
+              )}
+              {copilotEnabled && (
+                <button type="button" className="btn btn-primary" onClick={onOpenCopilot}>
+                  Ask Treasury Copilot
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Clean SVG Stacked Allocation Strip */}
@@ -132,7 +204,7 @@ export function TreasuryHubView({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))',
             gap: 12,
             marginTop: 14,
           }}
@@ -184,9 +256,11 @@ export function TreasuryHubView({
               <h2 className="surface-title">Operating &amp; Concentration Accounts</h2>
               <p className="surface-sub">Physical ledger balances and intraday reservation holds</p>
             </div>
-            <button type="button" className="btn" onClick={() => onNavigate('accounts')}>
-              Manage VAM
-            </button>
+            {accountsEnabled && (
+              <button type="button" className="btn" onClick={() => onNavigate('accounts')}>
+                Manage VAM
+              </button>
+            )}
           </div>
           <div className="table-wrap">
             <table className="cib-table">
@@ -229,12 +303,14 @@ export function TreasuryHubView({
             <div>
               <h2 className="surface-title">Pending Maker-Checker Queue</h2>
               <p className="surface-sub">
-                Active actor: {workspace.actor.name} ({workspace.actor.role})
+                Active actor: {actor.name} ({actor.role})
               </p>
             </div>
-            <button type="button" className="btn" onClick={() => onNavigate('approvals')}>
-              Open Queue
-            </button>
+            {approvalsEnabled && (
+              <button type="button" className="btn" onClick={() => onNavigate('approvals')}>
+                Open Queue
+              </button>
+            )}
           </div>
           {pendingApprovals.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', margin: 0 }}>
@@ -273,9 +349,11 @@ export function TreasuryHubView({
               <h2 className="surface-title">Recent Payment Instructions</h2>
               <p className="surface-sub">Latest domestic, cross-border, and payroll orders</p>
             </div>
-            <button type="button" className="btn" onClick={() => onNavigate('payments')}>
-              Payments Factory
-            </button>
+            {paymentsEnabled && (
+              <button type="button" className="btn" onClick={() => onNavigate('payments')}>
+                Payments Factory
+              </button>
+            )}
           </div>
           <div className="table-wrap">
             <table className="cib-table">

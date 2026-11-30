@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { apiErrorMessage } from '../lib/api-error';
-import { runAiCopilot } from '../lib/cib-api';
-import type { Corporate, CorporateMember } from '../lib/cib-types';
+import { streamAiCopilot } from '../lib/cib-api';
+import type { CopilotDraftProposal, Corporate, CorporateMember } from '../lib/cib-types';
 
 interface CopilotDrawerProps {
   open: boolean;
@@ -10,18 +10,21 @@ interface CopilotDrawerProps {
   corporate: Corporate;
   actor: CorporateMember;
   aiConfigured: boolean;
+  onReviewProposal?: (proposal: CopilotDraftProposal) => void;
 }
 
 interface ChatMessage {
   role: 'user' | 'model';
   text: string;
   toolsUsed?: string[];
+  draftProposals?: CopilotDraftProposal[];
 }
 
 const STARTER_PROMPTS = [
-  'Summarize our global liquidity in USD across operating accounts.',
-  'Which pending approvals require review and carry elevated AI risk?',
-  'Explain our current AED, USD, and INR FX exposure and open trade instruments.',
+  'What is our consolidated USD liquidity across entitled accounts?',
+  'Summarize pending maker-checker approvals over $50k and any AI risk flags.',
+  'Review our active trade credit facility, LC/BG positions, and FX exposure.',
+  'Draft a non-executing treasury sweep proposal to concentrate idle AED/USD balances.',
 ];
 
 export function CopilotDrawer({
@@ -30,6 +33,7 @@ export function CopilotDrawer({
   corporate,
   actor,
   aiConfigured,
+  onReviewProposal,
 }: CopilotDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -42,22 +46,54 @@ export function CopilotDrawer({
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setError(null);
-    const nextHistory = [...messages, { role: 'user' as const, text: trimmed }];
-    setMessages(nextHistory);
+    const historySnapshot = messages.map((m) => ({ role: m.role, text: m.text }));
+    const nextWithUser: ChatMessage[] = [
+      ...messages,
+      { role: 'user', text: trimmed },
+      { role: 'model', text: '', toolsUsed: [], draftProposals: [] },
+    ];
+    setMessages(nextWithUser);
     setInput('');
     setSending(true);
+
     try {
-      const res = await runAiCopilot(
-        corporate.id,
-        actor.id,
-        trimmed,
-        messages.map((m) => ({ role: m.role, text: m.text })),
-      );
-      setMessages([
-        ...nextHistory,
-        { role: 'model', text: res.reply, toolsUsed: res.toolsUsed },
-      ]);
+      await streamAiCopilot(corporate.id, actor.id, trimmed, historySnapshot, {
+        onMeta: (meta) => {
+          setMessages((prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last && last.role === 'model') {
+              copy[copy.length - 1] = {
+                ...last,
+                toolsUsed: meta.toolsUsed,
+                draftProposals: meta.draftProposals,
+              };
+            }
+            return copy;
+          });
+        },
+        onChunk: (delta) => {
+          setMessages((prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last && last.role === 'model') {
+              copy[copy.length - 1] = {
+                ...last,
+                text: last.text + delta,
+              };
+            }
+            return copy;
+          });
+        },
+      });
     } catch (err) {
+      setMessages((prev) => {
+        const copy = [...prev];
+        if (copy.length > 0 && copy[copy.length - 1]?.role === 'model' && !copy[copy.length - 1].text) {
+          copy.pop();
+        }
+        return copy;
+      });
       setError(apiErrorMessage(err, 'Treasury Copilot request failed.'));
     } finally {
       setSending(false);
@@ -79,7 +115,7 @@ export function CopilotDrawer({
           <div>
             <h2 className="surface-title">Treasury &amp; Cashflow Copilot</h2>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              {corporate.name} · {actor.name} ({actor.role})
+              {corporate.name} · {actor.name} ({actor.role}) · SSE Stream
             </div>
           </div>
           <button
@@ -97,7 +133,7 @@ export function CopilotDrawer({
           {!aiConfigured && (
             <div className="banner banner-error">
               GEMINI_API_KEY is not configured in the server environment. Add it in Settings &gt;
-              Secrets to activate live Gemini tool-calling responses.
+              Secrets to activate live Gemini streaming tool-calling responses.
             </div>
           )}
 
@@ -106,8 +142,8 @@ export function CopilotDrawer({
           {messages.length === 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                Ask real-time questions grounded via server-side treasury tools (accounts, pending
-                approvals, FX rates, and audit ledger):
+                Ask real-time questions grounded via server-side treasury tools (entitled accounts,
+                pending approvals, FX rates, liquidity structures, and trade positions):
               </p>
               {STARTER_PROMPTS.map((prompt) => (
                 <button
@@ -134,7 +170,7 @@ export function CopilotDrawer({
               key={idx}
               className={`msg-bubble ${msg.role === 'user' ? 'msg-user' : 'msg-model'}`}
             >
-              {msg.text}
+              {msg.text || (sending && idx === messages.length - 1 ? 'Streaming grounded response...' : '')}
               {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                 <div
                   style={{
@@ -146,6 +182,50 @@ export function CopilotDrawer({
                   }}
                 >
                   Tools queried: {msg.toolsUsed.join(', ')}
+                </div>
+              )}
+              {msg.draftProposals && msg.draftProposals.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    paddingTop: 8,
+                    borderTop: '1px solid var(--border-hairline)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  {msg.draftProposals.map((prop, pIdx) => (
+                    <div
+                      key={pIdx}
+                      style={{
+                        padding: 8,
+                        border: '1px solid var(--border-hairline)',
+                        borderRadius: 6,
+                        background: 'var(--bg-canvas)',
+                      }}
+                    >
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        Draft {prop.kind}: {prop.title}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                        {prop.summary}
+                      </div>
+                      {onReviewProposal && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ marginTop: 6, minHeight: 28, padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => {
+                            onReviewProposal(prop);
+                            onClose();
+                          }}
+                        >
+                          Open Draft for Review
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -167,7 +247,7 @@ export function CopilotDrawer({
             disabled={sending}
           />
           <button type="submit" className="btn btn-primary" disabled={sending || !input.trim()}>
-            {sending ? 'Thinking...' : 'Send'}
+            {sending ? 'Streaming...' : 'Send'}
           </button>
         </form>
       </div>

@@ -1,9 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Menu, MessageSquare, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  Activity,
+  ArrowRightLeft,
+  Bell,
+  BookOpen,
+  CheckSquare,
+  Coins,
+  FileText,
+  KeyRound,
+  Landmark,
+  LayoutDashboard,
+  Menu,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { AccountsVamView } from './components/AccountsVamView';
+import { AiIntelligenceView } from './components/AiIntelligenceView';
 import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { CorporateAdminView } from './components/CorporateAdminView';
+import { EnterpriseOpsView } from './components/EnterpriseOpsView';
 import { IdentitySecurityView } from './components/IdentitySecurityView';
 import { LiquidityFxView } from './components/LiquidityFxView';
 import { PaymentsFactoryView } from './components/PaymentsFactoryView';
@@ -16,31 +39,161 @@ import {
   fetchBootstrap,
   fetchWorkspace,
   issueBffSessionToken,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+  subscribeNotificationStream,
 } from './lib/cib-api';
-import type { BootstrapPayload, WorkspacePayload } from './lib/cib-types';
+import type {
+  BootstrapPayload,
+  CopilotDraftProposal,
+  CorporateFeatureFlag,
+  CorporateFeatureKey,
+  NotificationAlert,
+  ParsedPaymentDraft,
+  WorkspacePayload,
+} from './lib/cib-types';
+import { formatDateTime } from './lib/format';
 
-type NavTab =
+export type NavTab =
   | 'treasury'
   | 'accounts'
   | 'payments'
+  | 'approvals'
   | 'liquidity'
   | 'trade'
-  | 'approvals'
+  | 'ai'
+  | 'ops'
   | 'admin'
   | 'identity'
   | 'specs';
 
-const NAV_ITEMS: Array<{ id: NavTab; num: string; label: string }> = [
-  { id: 'treasury', num: '01.', label: 'Treasury Hub' },
-  { id: 'accounts', num: '02.', label: 'Accounts & VAM' },
-  { id: 'payments', num: '03.', label: 'Payments Factory' },
-  { id: 'liquidity', num: '04.', label: 'Liquidity & FX' },
-  { id: 'trade', num: '05.', label: 'Trade Finance' },
-  { id: 'approvals', num: '06.', label: 'Approval Queue' },
-  { id: 'admin', num: '07.', label: 'Admin & Audit' },
-  { id: 'identity', num: '08.', label: 'Identity & MFA' },
-  { id: 'specs', num: '09.', label: 'Architecture Plan' },
+interface NavMenuItem {
+  id: NavTab;
+  label: string;
+  keywords: string;
+  icon: LucideIcon;
+  featureKey?: CorporateFeatureKey;
+}
+
+const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
+  {
+    group: 'Overview',
+    items: [
+      {
+        id: 'treasury',
+        label: 'Treasury Overview',
+        keywords: 'home cash overview dashboard kpi balances',
+        icon: LayoutDashboard,
+      },
+    ],
+  },
+  {
+    group: 'Cash & Payments',
+    items: [
+      {
+        id: 'accounts',
+        label: 'Accounts & VAM',
+        keywords: 'accounts virtual iban balances statements receivables ledger',
+        icon: Landmark,
+        featureKey: 'MENU_ACCOUNTS_VAM',
+      },
+      {
+        id: 'payments',
+        label: 'Payments & Transfers',
+        keywords: 'wire transfers payroll wps bills sadad beneficiaries',
+        icon: ArrowRightLeft,
+        featureKey: 'MENU_PAYMENTS',
+      },
+      {
+        id: 'approvals',
+        label: 'Approval Inbox',
+        keywords: 'approvals maker checker quorum authorization workflow',
+        icon: CheckSquare,
+        featureKey: 'MENU_APPROVALS',
+      },
+    ],
+  },
+  {
+    group: 'Treasury & Trade',
+    items: [
+      {
+        id: 'liquidity',
+        label: 'Liquidity & FX',
+        keywords: 'sweeps zba notional pooling fx spot forward intercompany',
+        icon: Coins,
+        featureKey: 'MENU_LIQUIDITY_FX',
+      },
+      {
+        id: 'trade',
+        label: 'Trade Finance',
+        keywords: 'letters of credit bank guarantees ucp600 trade documents',
+        icon: FileText,
+        featureKey: 'MENU_TRADE_FINANCE',
+      },
+    ],
+  },
+  {
+    group: 'Intelligence & Operations',
+    items: [
+      {
+        id: 'ai',
+        label: 'AI Treasury Studio',
+        keywords: 'ai parser risk screening forecasting anomalies gemini',
+        icon: Activity,
+        featureKey: 'MENU_AI_STUDIO',
+      },
+      {
+        id: 'ops',
+        label: 'Reports, Audit & Alerts',
+        keywords: 'audit hash chain compliance csv cba iso20022 outbox alerts',
+        icon: ShieldCheck,
+        featureKey: 'MENU_OPS_AUDIT_REPORTS',
+      },
+    ],
+  },
+  {
+    group: 'Governance & Settings',
+    items: [
+      {
+        id: 'admin',
+        label: 'Admin & Module Flags',
+        keywords: 'corporate admin modules flags features users rbac policies departments',
+        icon: SlidersHorizontal,
+      },
+      {
+        id: 'identity',
+        label: 'Security & MFA',
+        keywords: 'oidc mfa totp passkey sessions step-up security',
+        icon: KeyRound,
+        featureKey: 'MENU_IDENTITY_MFA',
+      },
+      {
+        id: 'specs',
+        label: 'Architecture Docs',
+        keywords: 'architecture specs documentation microservices',
+        icon: BookOpen,
+        featureKey: 'MENU_ARCHITECTURE_SPECS',
+      },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+export function hasFeatureEnabled(
+  flags: CorporateFeatureFlag[] | undefined,
+  key: CorporateFeatureKey,
+): boolean {
+  if (!flags || flags.length === 0) return true;
+  const entry = flags.find((f) => f.featureKey === key);
+  if (!entry) return true;
+  if (!entry.enabled) return false;
+  if (entry.parentFeatureKey) {
+    const parent = flags.find((f) => f.featureKey === entry.parentFeatureKey);
+    if (parent && !parent.enabled) return false;
+  }
+  return true;
+}
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
@@ -49,9 +202,16 @@ export function App() {
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('treasury');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [pendingParsedDraft, setPendingParsedDraft] = useState<ParsedPaymentDraft | null>(null);
+  const [liveAlerts, setLiveAlerts] = useState<NotificationAlert[]>([]);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState<number>(0);
+  const [sseConnected, setSseConnected] = useState<boolean>(false);
 
   const loadWorkspace = useCallback(async (corp: string, actor: string) => {
     const [ws] = await Promise.all([
@@ -59,6 +219,10 @@ export function App() {
       fetchBffTreasuryOverview(corp, actor),
     ]);
     setWorkspace(ws);
+    if (ws.notifications) {
+      setLiveAlerts(ws.notifications.notifications);
+      setUnreadAlertsCount(ws.notifications.unreadCount);
+    }
     return ws;
   }, []);
 
@@ -80,7 +244,13 @@ export function App() {
           fetchWorkspace(firstCorp, firstMember),
           fetchBffTreasuryOverview(firstCorp, firstMember),
         ]);
-        if (active) setWorkspace(ws);
+        if (active) {
+          setWorkspace(ws);
+          if (ws.notifications) {
+            setLiveAlerts(ws.notifications.notifications);
+            setUnreadAlertsCount(ws.notifications.unreadCount);
+          }
+        }
       } catch (err) {
         if (active) {
           setBanner({
@@ -97,6 +267,59 @@ export function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (loading || !corporateId || !actorId) return;
+    const unsubscribe = subscribeNotificationStream(corporateId, actorId, {
+      onStatusChange: (connected) => setSseConnected(connected),
+      onAlert: (alert) => {
+        setLiveAlerts((prev) => {
+          if (prev.some((a) => a.id === alert.id)) return prev;
+          return [alert, ...prev].slice(0, 60);
+        });
+        setUnreadAlertsCount((prev) => prev + 1);
+      },
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [actorId, corporateId, loading]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileNavOpen(false);
+        setAlertsDrawerOpen(false);
+        setCopilotOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const featureFlags = workspace?.featureFlags;
+
+  const isNavTabEnabled = useCallback(
+    (tab: NavTab): boolean => {
+      const meta = ALL_NAV_ITEMS.find((item) => item.id === tab);
+      if (!meta?.featureKey) return true;
+      return hasFeatureEnabled(featureFlags, meta.featureKey);
+    },
+    [featureFlags],
+  );
+
+  // Redirect cleanly if an active menu is disabled by corporate DB flag change or entity switch
+  useEffect(() => {
+    if (!workspace) return;
+    if (!isNavTabEnabled(activeTab)) {
+      const meta = ALL_NAV_ITEMS.find((item) => item.id === activeTab);
+      setActiveTab('treasury');
+      setBanner({
+        kind: 'success',
+        text: `"${meta?.label ?? activeTab}" is disabled for ${workspace.corporate.name}. Redirected to Treasury Overview.`,
+      });
+    }
+  }, [activeTab, isNavTabEnabled, workspace]);
 
   async function handleCorporateChange(nextCorpId: string) {
     if (!bootstrap) return;
@@ -139,51 +362,111 @@ export function App() {
     setBanner({ kind, text });
   }, []);
 
+  const navigateSafely = useCallback(
+    (tab: NavTab) => {
+      if (!isNavTabEnabled(tab)) {
+        const meta = ALL_NAV_ITEMS.find((item) => item.id === tab);
+        setBanner({
+          kind: 'error',
+          text: `"${meta?.label ?? tab}" is currently disabled for this corporate entity.`,
+        });
+        return;
+      }
+      setActiveTab(tab);
+      setMobileNavOpen(false);
+    },
+    [isNavTabEnabled],
+  );
+
+  async function handleMarkAlertRead(alertId: string) {
+    try {
+      await markNotificationReadApi(corporateId, actorId, alertId);
+      setLiveAlerts((prev) =>
+        prev.map((a) => (a.id === alertId ? { ...a, read: true } : a)),
+      );
+      setUnreadAlertsCount((prev) => Math.max(0, prev - 1));
+    } catch (err) {
+      notify('error', apiErrorMessage(err, 'Could not mark alert read.'));
+    }
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      const res = await markAllNotificationsReadApi(corporateId, actorId);
+      setLiveAlerts(res.notifications);
+      setUnreadAlertsCount(res.unreadCount);
+    } catch (err) {
+      notify('error', apiErrorMessage(err, 'Could not mark alerts read.'));
+    }
+  }
+
+  const visibleGroups = useMemo(() => {
+    const q = menuSearch.trim().toLowerCase();
+    return NAV_GROUPS.map((group) => ({
+      group: group.group,
+      items: group.items.filter((item) => {
+        if (!isNavTabEnabled(item.id)) return false;
+        if (!q) return true;
+        return (
+          item.label.toLowerCase().includes(q) ||
+          item.keywords.toLowerCase().includes(q) ||
+          group.group.toLowerCase().includes(q)
+        );
+      }),
+    })).filter((g) => g.items.length > 0);
+  }, [isNavTabEnabled, menuSearch]);
+
   const corpMembers =
     bootstrap?.members.filter((m) => m.corporateId === corporateId) ??
     workspace?.corpMembers ??
     [];
 
-  const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNavMeta = ALL_NAV_ITEMS.find((n) => n.id === activeTab) ?? ALL_NAV_ITEMS[0];
   const pendingApprovalsCount = workspace?.kpis.pendingApprovalsCount ?? 0;
+
+  const paymentsEnabled = hasFeatureEnabled(featureFlags, 'MENU_PAYMENTS');
+  const copilotEnabled = hasFeatureEnabled(featureFlags, 'FEAT_AI_COPILOT_DRAWER');
+  const opsEnabled = hasFeatureEnabled(featureFlags, 'MENU_OPS_AUDIT_REPORTS');
+  const enabledMenuCount = ALL_NAV_ITEMS.filter((i) => isNavTabEnabled(i.id)).length;
 
   return (
     <div className="shell">
+      {/* Mobile Backdrop */}
+      <div
+        className={`rail-backdrop ${mobileNavOpen ? 'open' : ''}`}
+        aria-hidden="true"
+        onClick={() => setMobileNavOpen(false)}
+      />
+
       {/* Institutional Navy Navigation Rail */}
-      <aside className={`rail ${mobileNavOpen ? 'open' : ''}`} aria-label="Primary navigation">
+      <aside
+        className={`rail ${mobileNavOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}
+        aria-label="Primary navigation"
+      >
         <div className="rail-brand">
-          <div className="rail-wordmark">CIB NEXUS</div>
-          <div className="rail-subtitle">Institutional Transaction Banking</div>
+          <div className="rail-brand-title">
+            <div className="rail-wordmark rail-wordmark-full">CIB NEXUS</div>
+            <div className="rail-wordmark-mini" title="CIB Nexus">
+              CN
+            </div>
+            <div className="rail-subtitle">Institutional Treasury Portal</div>
+          </div>
+          <button
+            type="button"
+            className="rail-close-btn"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <X size={16} />
+          </button>
         </div>
 
-        <nav className="rail-nav">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`rail-item ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => {
-                setActiveTab(item.id);
-                setMobileNavOpen(false);
-              }}
-            >
-              <span className="rail-item-left">
-                <span className="tabular-nums" style={{ opacity: 0.72, fontSize: 12 }}>
-                  {item.num}
-                </span>
-                <span>{item.label}</span>
-              </span>
-              {item.id === 'approvals' && pendingApprovalsCount > 0 && (
-                <span className="rail-count">{pendingApprovalsCount}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="rail-footer">
+        {/* Workspace Context Switcher (Top of Sidebar for Immediate Clarity) */}
+        <div className="rail-context">
           <label className="rail-select-label">
             <span>Corporate Entity</span>
             <select
+              aria-label="Select Corporate Entity"
               className="rail-select"
               value={corporateId}
               onChange={(e) => void handleCorporateChange(e.target.value)}
@@ -197,19 +480,102 @@ export function App() {
           </label>
 
           <label className="rail-select-label">
-            <span>Active Persona (Maker / Checker)</span>
+            <span>Acting As</span>
             <select
+              aria-label="Select Active Persona"
               className="rail-select"
               value={actorId}
               onChange={(e) => void handleActorChange(e.target.value)}
             >
               {corpMembers.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} — {m.role}
+                  {m.name} ({m.role})
                 </option>
               ))}
             </select>
           </label>
+        </div>
+
+        {/* Quick Menu Filter */}
+        <div className="rail-search-wrap">
+          <div style={{ position: 'relative' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: '#94a3b8',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              type="search"
+              className="rail-search"
+              aria-label="Filter navigation menus"
+              placeholder="Find module..."
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {/* Grouped Domain Navigation */}
+        <nav className="rail-nav">
+          {visibleGroups.length === 0 ? (
+            <div style={{ padding: '12px 10px', fontSize: 12.5, color: '#94a3b8' }}>
+              No enabled modules match &ldquo;{menuSearch}&rdquo;.
+            </div>
+          ) : (
+            visibleGroups.map((group) => (
+              <div key={group.group} className="rail-group">
+                <div className="rail-group-label">{group.group}</div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      className={`rail-item ${activeTab === item.id ? 'active' : ''}`}
+                      onClick={() => navigateSafely(item.id)}
+                    >
+                      <span className="rail-item-left">
+                        <Icon size={16} style={{ flexShrink: 0, opacity: 0.9 }} />
+                        <span className="rail-item-label">{item.label}</span>
+                      </span>
+                      {item.id === 'approvals' && pendingApprovalsCount > 0 && (
+                        <span className="rail-count">{pendingApprovalsCount}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </nav>
+
+        <div className="rail-footer-meta">
+          <span>
+            {enabledMenuCount} of {ALL_NAV_ITEMS.length} modules enabled
+          </span>
+          {(workspace?.actor.role === 'CORP_ADMIN' || workspace?.actor.role === 'TREASURER') && (
+            <button
+              type="button"
+              onClick={() => navigateSafely('admin')}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#93c5fd',
+                fontSize: 11.5,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              Configure
+            </button>
+          )}
         </div>
       </aside>
 
@@ -219,18 +585,30 @@ export function App() {
           <div className="topbar-left">
             <button
               type="button"
-              className="mobile-menu-btn"
-              aria-label="Toggle navigation menu"
+              className="icon-btn mobile-menu-btn"
+              aria-label="Open navigation menu"
               onClick={() => setMobileNavOpen((prev) => !prev)}
             >
               <Menu size={18} />
             </button>
+            <button
+              type="button"
+              className="icon-btn desktop-collapse-btn"
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+
             <div className="breadcrumb">
-              <span>{workspace?.corporate.name ?? 'Loading Entity...'}</span>
-              <span>/</span>
+              <span className="breadcrumb-entity">
+                {workspace?.corporate.name ?? 'Loading Entity...'}
+              </span>
+              <span className="breadcrumb-sep">/</span>
               <strong>{activeNavMeta.label}</strong>
               {workspace && (
-                <span>
+                <span className="breadcrumb-actor">
                   · {workspace.actor.name} ({workspace.actor.role})
                 </span>
               )}
@@ -238,22 +616,44 @@ export function App() {
           </div>
 
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setActiveTab('payments')}
-            >
-              <Plus size={15} />
-              <span>New Payment</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setCopilotOpen(true)}
-            >
-              <MessageSquare size={15} />
-              <span>Treasury Copilot</span>
-            </button>
+            {opsEnabled && (
+              <button
+                type="button"
+                className="btn"
+                aria-label="Open real-time alerts"
+                onClick={() => setAlertsDrawerOpen(true)}
+              >
+                <Bell size={15} />
+                <span className="btn-label-sm">Alerts</span>
+                {unreadAlertsCount > 0 && (
+                  <span className="tabular-nums" style={{ fontWeight: 600 }}>
+                    ({unreadAlertsCount})
+                  </span>
+                )}
+              </button>
+            )}
+            {paymentsEnabled && (
+              <button
+                type="button"
+                className="btn"
+                aria-label="Create new payment"
+                onClick={() => navigateSafely('payments')}
+              >
+                <Plus size={15} />
+                <span className="btn-label-sm">New Payment</span>
+              </button>
+            )}
+            {copilotEnabled && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                aria-label="Open Treasury Copilot"
+                onClick={() => setCopilotOpen(true)}
+              >
+                <MessageSquare size={15} />
+                <span className="btn-label-sm">Copilot</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -267,7 +667,7 @@ export function App() {
               <button
                 type="button"
                 className="btn"
-                style={{ padding: '3px 10px', minHeight: 26, fontSize: 12 }}
+                style={{ padding: '4px 10px', minHeight: 30, fontSize: 12 }}
                 onClick={() => setBanner(null)}
               >
                 Dismiss
@@ -287,8 +687,10 @@ export function App() {
                 <TreasuryHubView
                   workspace={workspace}
                   fxRates={bootstrap.fxRates}
-                  onNavigate={(tab) => setActiveTab(tab)}
-                  onOpenCopilot={() => setCopilotOpen(true)}
+                  onNavigate={(tab) => navigateSafely(tab)}
+                  onOpenCopilot={() => {
+                    if (copilotEnabled) setCopilotOpen(true);
+                  }}
                 />
               )}
 
@@ -305,9 +707,11 @@ export function App() {
                   workspace={workspace}
                   markets={bootstrap.markets}
                   aiConfigured={bootstrap.aiConfigured}
+                  externalDraft={pendingParsedDraft}
+                  onClearExternalDraft={() => setPendingParsedDraft(null)}
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
-                  onNavigateApprovals={() => setActiveTab('approvals')}
+                  onNavigateApprovals={() => navigateSafely('approvals')}
                 />
               )}
 
@@ -349,19 +753,167 @@ export function App() {
                 <IdentitySecurityView workspace={workspace} onNotify={notify} />
               )}
 
+              {activeTab === 'ai' && (
+                <AiIntelligenceView
+                  workspace={workspace}
+                  aiConfigured={bootstrap.aiConfigured}
+                  onRefresh={refreshWorkspace}
+                  onNotify={notify}
+                  onOpenPaymentDraft={(draft) => {
+                    setPendingParsedDraft(draft);
+                    navigateSafely('payments');
+                  }}
+                  onNavigateTab={(tab) => navigateSafely(tab)}
+                />
+              )}
+
+              {activeTab === 'ops' && (
+                <EnterpriseOpsView
+                  workspace={workspace}
+                  liveAlerts={liveAlerts}
+                  sseConnected={sseConnected}
+                  onRefresh={refreshWorkspace}
+                  onNotify={notify}
+                  onSyncAlerts={(alerts, unreadCount) => {
+                    setLiveAlerts(alerts);
+                    setUnreadAlertsCount(unreadCount);
+                  }}
+                />
+              )}
+
               {activeTab === 'specs' && <SpecsViewerView specs={bootstrap.specs} />}
             </>
           )}
         </main>
       </div>
 
-      {workspace && bootstrap && (
+      {/* Live Alerts Slide-Over Drawer (Accessible from Any View) */}
+      {alertsDrawerOpen && workspace && (
+        <div
+          className="drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Live Corporate Alerts"
+          onClick={() => setAlertsDrawerOpen(false)}
+        >
+          <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-header">
+              <div>
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>Corporate Alert Feed</h2>
+                <div className="meta-line" style={{ fontSize: 12, marginTop: 2 }}>
+                  <span>{sseConnected ? 'Live stream active' : 'Reconnecting'}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{unreadAlertsCount} unread</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close alerts panel"
+                onClick={() => setAlertsDrawerOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                padding: '10px 20px',
+                borderBottom: '1px solid var(--border-hairline)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: 32, padding: '4px 12px', fontSize: 12 }}
+                disabled={unreadAlertsCount === 0}
+                onClick={() => void handleMarkAllRead()}
+              >
+                Mark All Read
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 32, padding: '4px 12px', fontSize: 12 }}
+                onClick={() => {
+                  setAlertsDrawerOpen(false);
+                  navigateSafely('ops');
+                }}
+              >
+                Alert Rules &amp; Audit →
+              </button>
+            </div>
+
+            <div className="drawer-messages">
+              {liveAlerts.length === 0 ? (
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+                  No alerts recorded for {workspace.corporate.name} yet.
+                </p>
+              ) : (
+                liveAlerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    style={{
+                      padding: 12,
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: 8,
+                      background: alert.read ? 'var(--bg-surface)' : '#f8fbff',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        alignItems: 'flex-start',
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>{alert.title}</strong>
+                      {!alert.read && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+                          onClick={() => void handleMarkAlertRead(alert.id)}
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </div>
+                    <p style={{ margin: '4px 0 6px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      {alert.message}
+                    </p>
+                    <div className="meta-line" style={{ fontSize: 11.5 }}>
+                      <span>{alert.category}</span>
+                      <span>·</span>
+                      <span className="tabular-nums">{formatDateTime(alert.createdAt)}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {workspace && bootstrap && copilotEnabled && (
         <CopilotDrawer
           open={copilotOpen}
           onClose={() => setCopilotOpen(false)}
           corporate={workspace.corporate}
           actor={workspace.actor}
           aiConfigured={bootstrap.aiConfigured}
+          onReviewProposal={(proposal: CopilotDraftProposal) => {
+            if (proposal.kind === 'SWEEP') {
+              navigateSafely('liquidity');
+            } else {
+              navigateSafely('payments');
+            }
+          }}
         />
       )}
     </div>

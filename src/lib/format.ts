@@ -1,4 +1,25 @@
-import type { FxRate, RiskLevel, SanctionsStatus } from './cib-types';
+import type {
+  CorporateFeatureFlag,
+  CorporateFeatureKey,
+  FxRate,
+  RiskLevel,
+  SanctionsStatus,
+} from './cib-types';
+
+export function isFeatureEnabled(
+  flags: CorporateFeatureFlag[] | undefined,
+  key: CorporateFeatureKey,
+): boolean {
+  if (!flags || flags.length === 0) return true;
+  const entry = flags.find((f) => f.featureKey === key);
+  if (!entry) return true;
+  if (!entry.enabled) return false;
+  if (entry.parentFeatureKey) {
+    const parent = flags.find((f) => f.featureKey === entry.parentFeatureKey);
+    if (parent && !parent.enabled) return false;
+  }
+  return true;
+}
 
 export function formatMoney(amount: number, currency = 'USD'): string {
   const safe = Number.isFinite(amount) ? amount : 0;

@@ -10,6 +10,7 @@ import type {
   AuditEvent,
   BeneficiaryRecord,
   BillPaymentOrder,
+  CbaPostingRecord,
   Corporate,
   CorporateMember,
   Department,
@@ -19,6 +20,8 @@ import type {
   LedgerEntry,
   Market,
   NotionalPool,
+  NotificationAlert,
+  NotificationPreference,
   OutboxEventRecord,
   PaymentOrder,
   PaymentQuote,
@@ -936,30 +939,86 @@ export const approvalRequests: ApprovalRequest[] = [
 
 export const approvalDelegations: ApprovalDelegation[] = [];
 
+function computeSeedAuditHash(
+  prevEventHash: string,
+  chainIndex: number,
+  evt: {
+    corporateId: string;
+    id: string;
+    action: string;
+    resourceType: string;
+    resourceId: string;
+    correlationId: string;
+    summary: string;
+    createdAt: string;
+  },
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(
+      [
+        prevEventHash,
+        String(chainIndex),
+        evt.corporateId,
+        evt.id,
+        evt.action,
+        evt.resourceType,
+        evt.resourceId,
+        evt.correlationId,
+        evt.summary,
+        evt.createdAt,
+      ].join('|'),
+      'utf8',
+    )
+    .digest('hex');
+}
+
+const GENESIS_AUDIT_HASH = '0'.repeat(64);
+const seedAud1Base = {
+  id: 'aud-1',
+  corporateId: 'corp-gulf',
+  actorId: 'usr-maker-1',
+  actorSubjectId: '11111111-1111-4111-8111-000000000001',
+  actorName: 'Tariq Hassan',
+  action: 'PAYMENT_SUBMITTED',
+  resourceType: 'PAYMENT',
+  resourceId: 'pay-demo-101',
+  correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e01',
+  beforeRedacted: { status: 'DRAFT' },
+  afterRedacted: { status: 'PENDING_APPROVAL', amount: 125000, currency: 'AED' },
+  summary: 'Submitted 125,000 AED cross-border instruction; routed to Standard Dual Control',
+  createdAt: '2026-11-28T11:20:00Z',
+};
+const seedAud1Hash = computeSeedAuditHash(GENESIS_AUDIT_HASH, 1, seedAud1Base);
+const seedAud2Base = {
+  id: 'aud-2',
+  corporateId: 'corp-gulf',
+  actorId: 'usr-maker-1',
+  actorSubjectId: '11111111-1111-4111-8111-000000000001',
+  actorName: 'Tariq Hassan',
+  action: 'PAYMENT_SUBMITTED',
+  resourceType: 'PAYMENT',
+  resourceId: 'pay-demo-102',
+  correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e02',
+  beforeRedacted: { status: 'DRAFT' },
+  afterRedacted: { status: 'PENDING_APPROVAL', amount: 250000, currency: 'AED' },
+  summary: 'Submitted 250,000 AED cross-border instruction; routed to Executive Two-Tier Matrix',
+  createdAt: '2026-11-28T12:10:00Z',
+};
+const seedAud2Hash = computeSeedAuditHash(seedAud1Hash, 2, seedAud2Base);
+
 export const auditEvents: AuditEvent[] = [
   {
-    id: 'aud-1',
-    corporateId: 'corp-gulf',
-    actorId: 'usr-maker-1',
-    actorName: 'Tariq Hassan',
-    action: 'PAYMENT_SUBMITTED',
-    resourceType: 'PAYMENT',
-    resourceId: 'pay-demo-101',
-    correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e01',
-    summary: 'Submitted 125,000 AED cross-border instruction; routed to Standard Dual Control',
-    createdAt: '2026-11-28T11:20:00Z',
+    ...seedAud2Base,
+    chainIndex: 2,
+    prevEventHash: seedAud1Hash,
+    eventHash: seedAud2Hash,
   },
   {
-    id: 'aud-2',
-    corporateId: 'corp-gulf',
-    actorId: 'usr-maker-1',
-    actorName: 'Tariq Hassan',
-    action: 'PAYMENT_SUBMITTED',
-    resourceType: 'PAYMENT',
-    resourceId: 'pay-demo-102',
-    correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e02',
-    summary: 'Submitted 250,000 AED cross-border instruction; routed to Executive Two-Tier Matrix',
-    createdAt: '2026-11-28T12:10:00Z',
+    ...seedAud1Base,
+    chainIndex: 1,
+    prevEventHash: GENESIS_AUDIT_HASH,
+    eventHash: seedAud1Hash,
   },
 ];
 
@@ -1002,9 +1061,35 @@ export const outboxEvents: OutboxEventRecord[] = [
     eventVersion: 1,
     payload: { action: 'DIRECTORY_INITIALIZED', entities: 1, departments: 3 },
     correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e00',
+    status: 'PUBLISHED',
+    retryCount: 0,
+    lastError: null,
+    replayedAt: null,
     createdAt: '2026-11-28T08:00:00Z',
   },
 ];
+
+export const cbaPostings: CbaPostingRecord[] = [];
+export const idempotentOutboxConsumers = new Set<string>();
+
+export const notificationAlerts: NotificationAlert[] = [
+  {
+    id: 'ntf-seed-1',
+    corporateId: 'corp-gulf',
+    targetRole: 'CHECKER',
+    category: 'PENDING_APPROVAL',
+    severity: 'WARNING',
+    title: 'Pending Dual-Control Sign-Off',
+    message: 'Payment 250,000 AED to Pacific Maritime Bunkering Pte awaits Level 1 Checker review.',
+    resourceType: 'PAYMENT',
+    resourceId: 'pay-demo-102',
+    correlationId: '7f94b211-94c1-4c22-8f7a-0a1b2c3d4e02',
+    readByActorIds: [],
+    createdAt: '2026-11-28T12:10:00Z',
+  },
+];
+
+export const notificationPreferences: NotificationPreference[] = [];
 
 export const beneficiaries: BeneficiaryRecord[] = [
   {

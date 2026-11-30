@@ -195,6 +195,65 @@ public class CorporateGovernanceService {
         correlationId);
   }
 
+  /**
+   * Lists DB-persisted menu & feature flags scoped to a corporate entity.
+   */
+  public List<Map<String, Object>> listFeatureFlags(UUID corporateId) {
+    return jdbc.queryForList(
+        """
+        SELECT feature_key AS "featureKey",
+               menu_key AS "menuKey",
+               category,
+               display_name AS "displayName",
+               description,
+               parent_feature_key AS "parentFeatureKey",
+               enabled,
+               core_required AS "coreRequired",
+               updated_at AS "updatedAt"
+          FROM cib_corporate.corporate_feature_flags
+         WHERE corporate_id = ?
+         ORDER BY feature_key
+        """,
+        corporateId);
+  }
+
+  /**
+   * Persists corporate menu/feature enablement flag and emits transactional outbox event.
+   */
+  @Transactional
+  public Map<String, Object> updateFeatureFlag(
+      UUID corporateId,
+      UUID actorSubjectId,
+      String featureKey,
+      boolean enabled,
+      String correlationId) {
+    Integer updated = jdbc.update(
+        """
+        UPDATE cib_corporate.corporate_feature_flags
+           SET enabled = CASE WHEN core_required THEN TRUE ELSE ? END,
+               updated_by_subject_id = ?,
+               updated_at = NOW()
+         WHERE corporate_id = ? AND feature_key = ?
+        """,
+        enabled,
+        actorSubjectId,
+        corporateId,
+        featureKey);
+    if (updated == null || updated == 0) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Feature flag not found for corporate");
+    }
+
+    writeOutbox(
+        corporateId,
+        "CORPORATE_FEATURE_FLAG",
+        featureKey,
+        "CorporateUpdated",
+        "{\"action\":\"FEATURE_FLAG_UPDATED\",\"featureKey\":\"" + featureKey + "\",\"enabled\":" + enabled + "}",
+        correlationId);
+
+    return Map.of("corporateId", corporateId, "featureKey", featureKey, "enabled", enabled);
+  }
+
   private void writeOutbox(
       UUID corporateId,
       String aggregateType,

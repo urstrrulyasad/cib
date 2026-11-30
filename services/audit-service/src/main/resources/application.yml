@@ -1,0 +1,29 @@
+server:
+  port: 8093
+  shutdown: graceful
+
+spring:
+  application:
+    name: audit-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${CIB_DB_USER:cib_app}
+    password: ${CIB_DB_PASSWORD:change_me_in_env}
+  flyway:
+    enabled: true
+    schemas: cib_audit
+    default-schema: cib_audit
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

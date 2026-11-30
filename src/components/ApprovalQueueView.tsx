@@ -453,7 +453,7 @@ export function ApprovalQueueView({ workspace, onRefresh, onNotify }: ApprovalQu
                         )}
                       </div>
 
-                      <div className="topbar-actions">
+                      <div className="surface-actions">
                         <button
                           type="button"
                           className="btn btn-reject"

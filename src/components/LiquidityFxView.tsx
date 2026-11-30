@@ -18,7 +18,7 @@ import type {
   SweepRule,
   WorkspacePayload,
 } from '../lib/cib-types';
-import { formatCompactUsd, formatDateTime, formatMoney, statusClass } from '../lib/format';
+import { formatCompactUsd, formatDateTime, formatMoney, isFeatureEnabled, statusClass } from '../lib/format';
 
 interface LiquidityFxViewProps {
   workspace: WorkspacePayload;
@@ -46,9 +46,18 @@ export function LiquidityFxView({
     fxConversionDeals = [],
     corporate,
     actor,
+    featureFlags,
   } = workspace;
 
+  const poolingFxEnabled = isFeatureEnabled(featureFlags, 'FEAT_NOTIONAL_POOLING_FX');
+
   const [subTab, setSubTab] = useState<LiquiditySubTab>('sweeps');
+
+  useEffect(() => {
+    if (!poolingFxEnabled && (subTab === 'pooling' || subTab === 'fx')) {
+      setSubTab('sweeps');
+    }
+  }, [poolingFxEnabled, subTab]);
 
   // Engine 4: AI Predictive Liquidity
   const [prediction, setPrediction] = useState<PredictiveLiquidityResult | null>(null);
@@ -353,24 +362,28 @@ export function LiquidityFxView({
           >
             Sweeps &amp; AI Forecast
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'pooling'}
-            className={subTab === 'pooling' ? 'active' : ''}
-            onClick={() => setSubTab('pooling')}
-          >
-            Notional Pooling &amp; Yield ({notionalPools.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'fx'}
-            className={subTab === 'fx' ? 'active' : ''}
-            onClick={() => setSubTab('fx')}
-          >
-            Treasury FX Deal Desk ({fxConversionDeals.length})
-          </button>
+          {poolingFxEnabled && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'pooling'}
+              className={subTab === 'pooling' ? 'active' : ''}
+              onClick={() => setSubTab('pooling')}
+            >
+              Notional Pooling &amp; Yield ({notionalPools.length})
+            </button>
+          )}
+          {poolingFxEnabled && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'fx'}
+              className={subTab === 'fx' ? 'active' : ''}
+              onClick={() => setSubTab('fx')}
+            >
+              Treasury FX Deal Desk ({fxConversionDeals.length})
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -423,7 +436,7 @@ export function LiquidityFxView({
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                <div className="kpi-grid-3">
                   <div className="kpi-cell">
                     <div className="kpi-label">30-Day Net Projection</div>
                     <div className="kpi-value">
@@ -897,10 +910,7 @@ export function LiquidityFxView({
 
                 {simResult && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div
-                      className="kpi-grid"
-                      style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
-                    >
+                    <div className="kpi-grid">
                       <div className="kpi-cell">
                         <div className="kpi-label">Gross Positive</div>
                         <div className="kpi-value" style={{ fontSize: 17 }}>

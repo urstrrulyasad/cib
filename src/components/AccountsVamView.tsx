@@ -9,7 +9,7 @@ import {
   postReceivableCreditApi,
 } from '../lib/cib-api';
 import type { StatementQueryResponse, VirtualAccount, WorkspacePayload } from '../lib/cib-types';
-import { formatDateTime, formatMoney, statusClass } from '../lib/format';
+import { formatDateTime, formatMoney, isFeatureEnabled, statusClass } from '../lib/format';
 
 interface AccountsVamViewProps {
   workspace: WorkspacePayload;
@@ -25,7 +25,10 @@ export function AccountsVamView({ workspace, onRefresh, onNotify }: AccountsVamV
     ledgerEntries,
     corporate,
     actor,
+    featureFlags,
   } = workspace;
+
+  const vamEnabled = isFeatureEnabled(featureFlags, 'FEAT_VAM_HIERARCHY');
 
   // Provision Virtual IBAN form state
   const [masterAccountId, setMasterAccountId] = useState(accounts[0]?.id ?? '');
@@ -249,7 +252,15 @@ export function AccountsVamView({ workspace, onRefresh, onNotify }: AccountsVamV
           borderBottom: depth === 0 ? '1px solid var(--border-hairline)' : undefined,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
           <div>
             <div style={{ fontWeight: depth === 0 ? 600 : 500 }}>
               {depth > 0 ? `L${depth + 1} · ` : ''}
@@ -375,40 +386,51 @@ export function AccountsVamView({ workspace, onRefresh, onNotify }: AccountsVamV
       </div>
 
       {/* VAM Hierarchy + Provisioning Form */}
-      <div className="grid-sidebar-split">
-        <div className="surface">
-          <div className="surface-header">
-            <div>
-              <h2 className="surface-title">Virtual Account Management (VAM) Tree</h2>
-              <p className="surface-sub">
-                Multi-tier virtual IBAN hierarchy enforced under master account liquidity ceilings
-              </p>
-            </div>
-          </div>
-          {accounts.map((acc) => {
-            const allocatedTotal = cumulativeAllocatedForMaster(acc.id);
-            const remainingHeadroom = Math.max(0, acc.availableBalance - allocatedTotal);
-            return (
-              <div key={acc.id} style={{ marginBottom: 18 }}>
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    background: 'var(--bg-subtle)',
-                    borderRadius: 6,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span>
-                    {acc.name} ({acc.currency})
-                  </span>
-                  <span className="tabular-nums" style={{ fontWeight: 500, fontSize: 12.5 }}>
-                    VAM Headroom: {formatMoney(remainingHeadroom, acc.currency)}
-                  </span>
+      {!vamEnabled ? (
+        <div className="banner banner-info" role="status">
+          <span>
+            <strong>Virtual Account Management (VAM)</strong> sub-feature is disabled for{' '}
+            {corporate.name}. Master physical accounts and statement exports remain active.
+          </span>
+        </div>
+      ) : (
+        <>
+          <div className="grid-sidebar-split">
+            <div className="surface">
+              <div className="surface-header">
+                <div>
+                  <h2 className="surface-title">Virtual Account Management (VAM) Tree</h2>
+                  <p className="surface-sub">
+                    Multi-tier virtual IBAN hierarchy enforced under master account liquidity ceilings
+                  </p>
                 </div>
+              </div>
+              {accounts.map((acc) => {
+                const allocatedTotal = cumulativeAllocatedForMaster(acc.id);
+                const remainingHeadroom = Math.max(0, acc.availableBalance - allocatedTotal);
+                return (
+                  <div key={acc.id} style={{ marginBottom: 18 }}>
+                    <div
+                      style={{
+                        padding: '8px 12px',
+                        background: 'var(--bg-subtle)',
+                        borderRadius: 6,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        fontSize: 13,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span>
+                        {acc.name} ({acc.currency})
+                      </span>
+                      <span className="tabular-nums" style={{ fontWeight: 500, fontSize: 12.5 }}>
+                        VAM Headroom: {formatMoney(remainingHeadroom, acc.currency)}
+                      </span>
+                    </div>
                 <div style={{ padding: '4px 10px' }}>{renderVamRows(acc.id)}</div>
               </div>
             );
@@ -693,17 +715,19 @@ export function AccountsVamView({ workspace, onRefresh, onNotify }: AccountsVamV
           </form>
         </div>
       </div>
+        </>
+      )}
 
       {/* Live Double-Entry Ledger Stream + ISO camt.053 / MT940 Exports */}
       <div className="surface">
-        <div className="surface-header" style={{ flexWrap: 'wrap', gap: 12 }}>
+        <div className="surface-header">
           <div>
             <h2 className="surface-title">Account Statement &amp; Ledger Postings</h2>
             <p className="surface-sub">
               Real-time double-entry postings across entitled corporate accounts with camt.053 &amp; MT940 exports
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="surface-actions">
             <button
               type="button"
               className="btn"

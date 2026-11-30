@@ -1,0 +1,29 @@
+server:
+  port: 8097
+  shutdown: graceful
+
+spring:
+  application:
+    name: integration-outbox-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CIB_DB_URL:jdbc:postgresql://localhost:5432/cib_nexus}
+    username: ${CIB_DB_USER:cib_app}
+    password: ${CIB_DB_PASSWORD:change_me_in_env}
+  flyway:
+    enabled: true
+    schemas: cib_integration
+    default-schema: cib_integration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

@@ -14,3 +14,4 @@ reports/
 *.jks
 *.p12
 *.pem
+data/
