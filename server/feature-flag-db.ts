@@ -217,9 +217,13 @@ export const FEATURE_PRESETS: Record<
 function openFeatureDatabase(): DatabaseSync {
   let db: DatabaseSync;
   try {
-    const dataDir = path.resolve(process.cwd(), 'data');
-    fs.mkdirSync(dataDir, { recursive: true });
-    db = new DatabaseSync(path.join(dataDir, 'cib-platform.db'));
+    if (process.env.NODE_TEST_CONTEXT || process.env.CIB_FEATURE_DB_PATH === ':memory:') {
+      db = new DatabaseSync(':memory:');
+    } else {
+      const dbPath = process.env.CIB_FEATURE_DB_PATH || path.resolve(process.cwd(), 'data', 'cib-platform.db');
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      db = new DatabaseSync(dbPath);
+    }
   } catch {
     db = new DatabaseSync(':memory:');
   }

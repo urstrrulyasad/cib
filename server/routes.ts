@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { aiModelConfigured } from './ai-provider.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
@@ -14,13 +15,13 @@ import {
   reservePaymentHoldAtomic,
 } from './account-service.ts';
 import {
-  assertAiConfiguredOrThrow,
   parsePaymentInstruction,
   predictLiquidityAndSweeps,
   runTreasuryCopilot,
   screenPaymentRisk,
   screenTradeDiscrepancy,
   streamTreasuryCopilot,
+  strictAiAccounts,
 } from './ai-service.ts';
 import {
   computeCanonicalDomainHash,
@@ -167,7 +168,6 @@ import {
 } from './trade-finance-service.ts';
 import type {
   AccountPermission,
-  AiRiskDossier,
   ApprovalDomain,
   BeneficiaryRecord,
   CorporateMember,
@@ -219,6 +219,9 @@ function resolveTenantContext(req: Request): { corporateId: string; actor: Corpo
 
   // REQ-P1-003 & REQ-P3-006: Bearer BFF session resolves tenant/actor server-side and rejects cross-tenant probes
   const bearerToken = extractBearerToken(req);
+  if (req.path.startsWith('/cib/v1/ai') && bearerToken === null) {
+    throw new DomainHttpError(401, 'An active demo session is required for the assistant');
+  }
   if (bearerToken !== null) {
     const session = verifyBffSession(bearerToken);
     if (!session) {
@@ -227,7 +230,8 @@ function resolveTenantContext(req: Request): { corporateId: string; actor: Corpo
     if (
       (headerCorpId && headerCorpId !== session.corporateId) ||
       (queryCorpId && queryCorpId !== session.corporateId) ||
-      (bodyCorpId && bodyCorpId !== session.corporateId)
+      (bodyCorpId && bodyCorpId !== session.corporateId) ||
+      (typeof req.headers['x-actor-id'] === 'string' && req.headers['x-actor-id'] !== session.actorId)
     ) {
       throw new DomainHttpError(404, 'Corporate workspace unavailable');
     }
@@ -332,11 +336,13 @@ export function createCibApiRouter(): express.Router {
       product: 'CIB Nexus',
       activePhase: 10,
       phase: 10,
-      authenticationEnabled: true,
+      authenticationEnabled: false, // Demo personas are not authenticated identities.
+      simulationOnly: true,
       paymentsEnabled: true,
       approvalsEnabled: true,
-      businessAuditEnabled: true,
-      aiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      businessAuditEnabled: true, // In-memory simulation, not durable evidence.
+      bankConnectivityEnabled: false,
+      aiEnabled: aiModelConfigured(),
       gateway: {
         singleEdgeEntry: true,
         standardPayloadCapBytes: GATEWAY_PAYLOAD_CAPS.STANDARD_COMMAND_BYTES,
@@ -401,10 +407,14 @@ export function createCibApiRouter(): express.Router {
       },
       aiIntelligence: {
         copilotSseStreaming: true,
-        groundedToolCalling: true,
-        invoiceMultimodalParser: true,
-        fraudSanctionsScreening: true,
-        predictiveLiquiditySweeps: true,
+        groundedToolCalling: false, // No LLM tool executions.
+        localIntentClassification: aiModelConfigured(),
+        textDraftExtraction: aiModelConfigured(),
+        invoiceMultimodalParser: false,
+        fraudSanctionsScreening: false,
+        illustrativeRiskReview: true,
+        predictiveLiquiditySweeps: false,
+        availableCashSnapshot: true,
       },
       enterpriseOps: {
         immutableAuditHashChain: true,
@@ -622,7 +632,7 @@ export function createCibApiRouter(): express.Router {
       markets: MARKETS,
       fxRates: FX_RATES,
       specs: SPEC_FILES.map(({ slug, title }) => ({ slug, title })),
-      aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      aiConfigured: aiModelConfigured(),
     });
   });
 
@@ -863,13 +873,12 @@ export function createCibApiRouter(): express.Router {
   });
 
   router.post('/cib/v1/payments/quote', (req: Request, res: Response) => {
-    const { corporateId } = resolveTenantContext(req);
+    const { corporateId, actor } = resolveTenantContext(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const typeRaw = String(body.type ?? 'DEMO_CROSS_BORDER');
-    const type: PaymentOrder['type'] =
-      typeRaw === 'DEMO_DOMESTIC' || typeRaw === 'PAYROLL_BATCH' || typeRaw === 'BILL_PAYMENT'
-        ? typeRaw
-        : 'DEMO_CROSS_BORDER';
+    const account = strictAiAccounts(corporateId, actor.id, 'INITIATE_PAYMENT').find(a=>a.id===String(body.fromAccountId ?? ''));
+    if (!account) throw new DomainHttpError(403, 'An entitled debit account is required');
+    const destination = String(body.toCountry ?? '').toUpperCase();
+    const type: PaymentOrder['type'] = account.country === destination ? 'DEMO_DOMESTIC' : 'DEMO_CROSS_BORDER';
     const bearerRaw = String(body.chargeBearer ?? 'OUR').toUpperCase();
     const chargeBearer: 'OUR' | 'SHA' | 'BEN' =
       bearerRaw === 'SHA' || bearerRaw === 'BEN' ? bearerRaw : 'OUR';
@@ -1010,23 +1019,26 @@ export function createCibApiRouter(): express.Router {
       throw new DomainHttpError(400, 'Amount must be positive and up to 1,000,000');
     }
     const normalizedAmount = Math.round(amount * 100) / 100;
+    if (normalizedAmount < 0.01 || Math.abs(normalizedAmount - amount) > 0.000001) throw new DomainHttpError(400, 'Enter a valid monetary amount with up to two decimals');
 
     const beneficiaryName = String(body.beneficiaryName ?? allowlistBen?.name ?? '').trim();
     const beneficiaryIban = String(body.beneficiaryIban ?? allowlistBen?.iban ?? '').trim();
     const purpose = String(body.purpose ?? '').trim() || 'Corporate settlement';
     const typeRaw = String(body.type ?? '');
-    const type: PaymentOrder['type'] =
-      typeRaw === 'PAYROLL_BATCH' || typeRaw === 'BILL_PAYMENT'
-        ? typeRaw
-        : previewAccount.country === toCountry
-          ? 'DEMO_DOMESTIC'
-          : 'DEMO_CROSS_BORDER';
+    if (typeRaw === 'PAYROLL_BATCH' || typeRaw === 'BILL_PAYMENT') throw new DomainHttpError(400, 'Use the dedicated payroll or bill payment workflow');
+    const type: PaymentOrder['type'] = previewAccount.country === toCountry ? 'DEMO_DOMESTIC' : 'DEMO_CROSS_BORDER';
 
     if (!beneficiaryName || !ALIAS_REGEX.test(beneficiaryName)) {
       throw new DomainHttpError(400, 'Provide a valid beneficiary name');
     }
     if (!beneficiaryIban || beneficiaryIban.length < 4 || beneficiaryIban.length > 34) {
       throw new DomainHttpError(400, 'Provide a valid beneficiary IBAN / account reference');
+    }
+
+    if (allowlistBen && (allowlistBen.iban.toUpperCase() !== beneficiaryIban.toUpperCase() ||
+        allowlistBen.name.toLowerCase() !== beneficiaryName.toLowerCase() || allowlistBen.country !== toCountry ||
+        allowlistBen.sanctionsStatus === 'HIT')) {
+      throw new DomainHttpError(409, 'Beneficiary details do not match the approved record or require review');
     }
 
     const chargeBearerRaw = String(body.chargeBearer ?? 'OUR').toUpperCase();
@@ -1048,7 +1060,7 @@ export function createCibApiRouter(): express.Router {
       if (
         lockedQuote.fromAccountId !== previewAccount.id ||
         lockedQuote.toCountry !== toCountry ||
-        lockedQuote.principalAmount !== normalizedAmount
+        lockedQuote.principalAmount !== normalizedAmount || lockedQuote.chargeBearer !== chargeBearer || lockedQuote.rail !== type
       ) {
         throw new DomainHttpError(409, 'Locked quote parameters do not match submitted payment');
       }
@@ -1093,6 +1105,11 @@ export function createCibApiRouter(): express.Router {
       return;
     }
 
+    // Ignore any browser-supplied AI verdict. Only a server-generated illustrative dossier is recorded.
+    const aiRiskDossier = screenPaymentRisk({corporateId, fromCountry: previewAccount.country, toCountry,
+      currency: previewAccount.currency, amount: normalizedAmount, beneficiaryName, beneficiaryIban, purpose});
+    if (aiRiskDossier.sanctionsStatus === 'HIT') throw new DomainHttpError(409, 'Stored beneficiary risk hit requires review');
+
     const expectedVersion =
       body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined;
     const feeHold = chargeBearer === 'OUR' ? feeAmount : 0;
@@ -1107,7 +1124,7 @@ export function createCibApiRouter(): express.Router {
     });
 
     const amountUsdEq = toUsdEquivalent(normalizedAmount, fromAccount.currency);
-    const aiRiskDossier = (body.aiRiskDossier as AiRiskDossier | null) ?? null;
+
 
     const now = new Date().toISOString();
     const paymentId = `pay-${crypto.randomUUID().slice(0, 8)}`;
@@ -1140,7 +1157,7 @@ export function createCibApiRouter(): express.Router {
           state: 'AI_SCREENED',
           at: now,
           note: aiRiskDossier
-            ? `AI risk score ${aiRiskDossier.riskScore}/100 (${aiRiskDossier.sanctionsStatus})`
+            ? `Demo review score ${aiRiskDossier.riskScore}/100 (${aiRiskDossier.sanctionsStatus})`
             : 'Pre-submit allowlist & rule screen passed',
         },
         { state: 'PENDING_APPROVAL', at: now, note: 'Funds reserved; routed to Approval Engine' },
@@ -1418,15 +1435,8 @@ export function createCibApiRouter(): express.Router {
           : undefined,
       marginRequirementPct:
         body.marginRequirementPct !== undefined ? Number(body.marginRequirementPct) : undefined,
-      aiDiscrepancyStatus:
-        body.aiDiscrepancyStatus === 'CLEAR' ||
-        body.aiDiscrepancyStatus === 'WARNING' ||
-        body.aiDiscrepancyStatus === 'CRITICAL'
-          ? body.aiDiscrepancyStatus
-          : 'UNSCREENED',
-      aiDiscrepancyNotes: Array.isArray(body.aiDiscrepancyNotes)
-        ? body.aiDiscrepancyNotes.map(String)
-        : [],
+      aiDiscrepancyStatus: 'UNSCREENED',
+      aiDiscrepancyNotes: [], // Never accept a browser-supplied compliance verdict.
       asDraft: Boolean(body.asDraft),
       correlationId,
     });
@@ -2231,8 +2241,8 @@ export function createCibApiRouter(): express.Router {
     try {
       const { corporateId, actor } = resolveTenantContext(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const message = String(body.message ?? '').trim();
-      if (!message) {
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message || message.length > 2000) {
         throw new DomainHttpError(400, 'Enter a question for the Treasury Copilot');
       }
       const history = Array.isArray(body.history)
@@ -2265,11 +2275,10 @@ export function createCibApiRouter(): express.Router {
     try {
       const { corporateId, actor } = resolveTenantContext(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const message = String(body.message ?? '').trim();
-      if (!message) {
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message || message.length > 2000) {
         throw new DomainHttpError(400, 'Enter a question for the Treasury Copilot');
       }
-      assertAiConfiguredOrThrow();
 
       const history = Array.isArray(body.history)
         ? body.history
@@ -2324,16 +2333,16 @@ export function createCibApiRouter(): express.Router {
 
   router.post('/cib/v1/ai/parse-payment', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { corporateId } = resolveTenantContext(req);
+      const { corporateId, actor } = resolveTenantContext(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const text = typeof body.text === 'string' ? body.text : undefined;
       const fileDataBase64 = typeof body.fileDataBase64 === 'string' ? body.fileDataBase64 : undefined;
       const fileMimeType = typeof body.fileMimeType === 'string' ? body.fileMimeType : undefined;
       if (!text?.trim() && !fileDataBase64) {
-        throw new DomainHttpError(400, 'Provide natural-language instruction text or upload an invoice');
+        throw new DomainHttpError(400, 'Provide natural-language instruction text');
       }
       const draft = await parsePaymentInstruction({
-        corporateId,
+        corporateId, actorId: actor.id,
         text,
         fileDataBase64,
         fileMimeType,
@@ -2346,11 +2355,12 @@ export function createCibApiRouter(): express.Router {
 
   router.post('/cib/v1/ai/screen-payment', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { corporateId } = resolveTenantContext(req);
+      const { corporateId, actor } = resolveTenantContext(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const fromAccount = accounts.find(
-        (a) => a.id === String(body.fromAccountId ?? '') && a.corporateId === corporateId,
+      const fromAccount = strictAiAccounts(corporateId, actor.id, 'VIEW_BALANCE').find(
+        (a) => a.id === String(body.fromAccountId ?? ''),
       );
+      if (!fromAccount) throw new DomainHttpError(403, 'An entitled source account is required');
       const dossier = await screenPaymentRisk({
         corporateId,
         fromCountry: fromAccount?.country ?? String(body.fromCountry ?? 'AE'),
@@ -2369,8 +2379,8 @@ export function createCibApiRouter(): express.Router {
 
   router.post('/cib/v1/ai/predict-sweeps', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { corporateId } = resolveTenantContext(req);
-      const result = await predictLiquidityAndSweeps(corporateId);
+      const { corporateId, actor } = resolveTenantContext(req);
+      const result = await predictLiquidityAndSweeps(corporateId, actor.id);
       res.json(result);
     } catch (err) {
       next(err);
@@ -2379,9 +2389,11 @@ export function createCibApiRouter(): express.Router {
 
   router.post('/cib/v1/ai/screen-trade', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { corporateId } = resolveTenantContext(req);
+      const { corporateId, actor } = resolveTenantContext(req);
+      if (!['CORP_ADMIN','TREASURER','AUDITOR','MAKER','CHECKER'].includes(actor.role)) throw new DomainHttpError(403, 'Trade review role required');
       const body = (req.body ?? {}) as Record<string, unknown>;
       const instrumentId = typeof body.instrumentId === 'string' ? body.instrumentId.trim() : '';
+      if (instrumentId && !tradeInstruments.some(t => t.id === instrumentId && t.corporateId === corporateId)) throw new DomainHttpError(404, 'Trade instrument not found');
       const attachedDocs = instrumentId
         ? tradeDocuments.filter((d) => d.corporateId === corporateId && d.instrumentId === instrumentId)
         : [];

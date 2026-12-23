@@ -557,7 +557,7 @@ export function submitToApprovalEngine(params: SubmitApprovalParams): ApprovalRe
     correlationId: params.correlationId,
   });
 
-  if (params.aiRiskDossier && params.aiRiskDossier.riskLevel === 'HIGH') {
+  if (params.aiRiskDossier && ['HIGH', 'CRITICAL'].includes(params.aiRiskDossier.riskLevel)) {
     emitCorporateNotification({
       corporateId: params.corporateId,
       targetRole: 'TREASURER',

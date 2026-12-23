@@ -31,9 +31,10 @@ async function startServer() {
     });
   }
 
-  const port = 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`CIB Nexus server listening on http://0.0.0.0:${port}`);
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.CIB_DEMO_BIND_ALL === 'true' ? '0.0.0.0' : '127.0.0.1';
+  app.listen(port, host, () => {
+    console.log(`CIB Nexus synthetic demo listening on http://${host}:${port}; no real banking usage`);
   });
 }
 

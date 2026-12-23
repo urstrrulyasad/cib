@@ -118,21 +118,21 @@ export function PaymentsFactoryView({
   const [submittingBen, setSubmittingBen] = useState(false);
   const [benBusyId, setBenBusyId] = useState<string | null>(null);
 
-  // Payroll Batch (WPS SIF) state
+  // Payroll (WPS) state
   const [payrollAccountId, setPayrollAccountId] = useState(accounts[0]?.id ?? '');
   const [payrollRef, setPayrollRef] = useState('WPS-NOV-2026-01');
   const [payrollPeriod, setPayrollPeriod] = useState('2026-11');
   const [payrollCsv, setPayrollCsv] = useState(DEFAULT_PAYROLL_CSV);
   const [submittingPayroll, setSubmittingPayroll] = useState(false);
 
-  // Regional Billers (SADAD) state
+  // Bills (SADAD) state
   const [billAccountId, setBillAccountId] = useState(accounts[0]?.id ?? '');
   const [billerCode, setBillerCode] = useState(billers[0]?.billerCode ?? 'DEWA');
   const [subscriberAccount, setSubscriberAccount] = useState('2049-8831-001');
   const [billAmount, setBillAmount] = useState('4200');
   const [submittingBill, setSubmittingBill] = useState(false);
 
-  const selectedAccount = accounts.find((a) => a.id === fromAccountId) ?? accounts[0];
+  const selectedAccount = accounts.find((a) => a.id === fromAccountId);
   const candidateVams = virtualAccounts.filter(
     (v) => v.masterAccountId === (selectedAccount?.id ?? '') && v.status === 'ACTIVE',
   );
@@ -143,10 +143,8 @@ export function PaymentsFactoryView({
     setSubTab('WIRE');
     setParseResult(externalDraft);
     const matchedAcc =
-      accounts.find((a) => a.currency === externalDraft.currency) ??
-      accounts.find((a) => a.country === externalDraft.fromCountry) ??
-      accounts[0];
-    if (matchedAcc) setFromAccountId(matchedAcc.id);
+      accounts.find((a) => a.currency === externalDraft.currency && a.country === externalDraft.fromCountry);
+    setFromAccountId(matchedAcc?.id ?? '');
     if (externalDraft.toCountry) setToCountry(externalDraft.toCountry);
     setPaymentType(externalDraft.type);
     if (externalDraft.amount > 0) setAmount(String(externalDraft.amount));
@@ -200,7 +198,7 @@ export function PaymentsFactoryView({
 
   async function handleAiParse() {
     if (!nlPrompt.trim() && !invoiceBase64) {
-      onNotify('error', 'Enter a payment instruction or attach an invoice PDF/image.');
+      onNotify('error', 'Enter a payment instruction.');
       return;
     }
     setParsingAi(true);
@@ -212,10 +210,8 @@ export function PaymentsFactoryView({
       });
       setParseResult(draft);
       const matchedAcc =
-        accounts.find((a) => a.currency === draft.currency) ??
-        accounts.find((a) => a.country === draft.fromCountry) ??
-        accounts[0];
-      if (matchedAcc) setFromAccountId(matchedAcc.id);
+        accounts.find((a) => a.currency === draft.currency && a.country === draft.fromCountry);
+      setFromAccountId(matchedAcc?.id ?? '');
       if (draft.toCountry) setToCountry(draft.toCountry);
       setPaymentType(draft.type);
       if (draft.amount > 0) setAmount(String(draft.amount));
@@ -274,10 +270,10 @@ export function PaymentsFactoryView({
       setRiskDossier(dossier);
       onNotify(
         'success',
-        `AI Risk & Sanctions screen completed: ${dossier.riskLevel} (${dossier.riskScore}/100) · ${dossier.sanctionsStatus}.`,
+        `Demo risk review completed: ${dossier.riskLevel} (${dossier.riskScore}/100) · ${dossier.sanctionsStatus}.`,
       );
     } catch (err) {
-      onNotify('error', apiErrorMessage(err, 'AI fraud & sanctions screening unavailable.'));
+      onNotify('error', apiErrorMessage(err, 'Demo review unavailable.'));
     } finally {
       setScreeningAi(false);
     }
@@ -452,14 +448,14 @@ export function PaymentsFactoryView({
               className={subTab === 'WIRE' ? 'active' : ''}
               onClick={() => setSubTab('WIRE')}
             >
-              Wire &amp; Corridor ({payments.length})
+              Transfers ({payments.length})
             </button>
             <button
               type="button"
               className={subTab === 'BENEFICIARIES' ? 'active' : ''}
               onClick={() => setSubTab('BENEFICIARIES')}
             >
-              Beneficiary Allowlist ({beneficiaries.length})
+              Beneficiaries ({beneficiaries.length})
             </button>
             {payrollEnabled && (
               <button
@@ -467,7 +463,7 @@ export function PaymentsFactoryView({
                 className={subTab === 'PAYROLL' ? 'active' : ''}
                 onClick={() => setSubTab('PAYROLL')}
               >
-                Payroll Batch (WPS SIF · {payrollBatches.length})
+                Payroll (WPS · {payrollBatches.length})
               </button>
             )}
             {billersEnabled && (
@@ -476,7 +472,7 @@ export function PaymentsFactoryView({
                 className={subTab === 'BILLERS' ? 'active' : ''}
                 onClick={() => setSubTab('BILLERS')}
               >
-                Regional Billers (SADAD · {billPayments.length})
+                Bills (SADAD · {billPayments.length})
               </button>
             )}
           </div>
@@ -492,13 +488,13 @@ export function PaymentsFactoryView({
               <div className="surface">
                 <div className="surface-header">
                   <div>
-                    <h2 className="surface-title">AI Smart Payment &amp; Invoice Parser</h2>
+                    <h2 className="surface-title">Create a payment from text</h2>
                     <p className="surface-sub">
-                      Paste a treasury email/instruction or upload an invoice PDF/image to draft a payment
+                      Paste a synthetic payment instruction. Validate every field before submitting.
                     </p>
                   </div>
                   <span className={`status-text ${aiConfigured ? 'status-nominal' : 'status-warning'}`}>
-                    {aiConfigured ? 'Gemini Ready' : 'GEMINI_API_KEY Unset'}
+                    {aiConfigured ? 'Local model configured' : 'Local AI not configured'}
                   </span>
                 </div>
                 <div className="form-grid">
@@ -512,10 +508,11 @@ export function PaymentsFactoryView({
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="ai-invoice-file">Invoice Attachment (PDF / PNG / JPEG)</label>
+                    <label htmlFor="ai-invoice-file">Document upload (not supported with local text model)</label>
                     <input
                       id="ai-invoice-file"
                       type="file"
+                      disabled
                       accept="application/pdf,image/png,image/jpeg,image/webp"
                       onChange={handleFileUpload}
                     />
@@ -529,7 +526,7 @@ export function PaymentsFactoryView({
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={parsingAi}
+                      disabled={parsingAi || !aiConfigured}
                       onClick={handleAiParse}
                     >
                       {parsingAi ? 'Parsing Instruction...' : 'Parse & Auto-Fill Draft'}
@@ -558,7 +555,7 @@ export function PaymentsFactoryView({
               <div className="surface">
                 <div className="surface-header">
                   <div>
-                    <h2 className="surface-title">Initiate Corporate Payment Order</h2>
+                    <h2 className="surface-title">Payment details</h2>
                     <p className="surface-sub">
                       Submits atomic balance hold, fee/FX quote lock, and multi-stage Maker-Checker approval
                     </p>
@@ -663,8 +660,6 @@ export function PaymentsFactoryView({
                     >
                       <option value="DEMO_DOMESTIC">Domestic RTGS / Instant</option>
                       <option value="DEMO_CROSS_BORDER">Cross-Border SWIFT ISO 20022</option>
-                      <option value="PAYROLL_BATCH">WPS / Payroll Batch</option>
-                      <option value="BILL_PAYMENT">SADAD / Utility Bill</option>
                     </select>
                   </div>
 
@@ -800,7 +795,7 @@ export function PaymentsFactoryView({
                       disabled={screeningAi}
                       onClick={handleAiRiskScreen}
                     >
-                      {screeningAi ? 'Screening Risk...' : 'Run AI Risk & Sanctions Screen'}
+                      {screeningAi ? 'Screening Risk...' : 'Run demo review checks'}
                     </button>
                   </div>
                   <div className="form-field full">
@@ -816,7 +811,7 @@ export function PaymentsFactoryView({
             <div className="surface">
               <div className="surface-header">
                 <div>
-                  <h2 className="surface-title">AI Fraud &amp; Sanctions Dossier</h2>
+                  <h2 className="surface-title">Payment risk review (demo)</h2>
                   <p className="surface-sub">
                     Pre-submit anomaly scoring attached to the Maker-Checker approval packet
                   </p>
@@ -827,7 +822,7 @@ export function PaymentsFactoryView({
                 <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
                   <p style={{ marginTop: 0 }}>
                     No pre-submit AI screening has been run for the current draft. Click{' '}
-                    <strong>Run AI Risk &amp; Sanctions Screen</strong> to score beneficiary sanctions
+                    <strong>Run demo risk review</strong> to flag illustrative risk indicators, not clear sanctions
                     exposure, amount velocity anomalies, and corridor risk before routing to Checkers.
                   </p>
                   <button type="button" className="btn" onClick={onNavigateApprovals}>
@@ -1007,7 +1002,7 @@ export function PaymentsFactoryView({
               <div>
                 <h2 className="surface-title">Onboard Corporate Beneficiary</h2>
                 <p className="surface-sub">
-                  Validates IBAN/BIC &amp; sanctions screening, then queues for Checker activation
+                  Checks beneficiary details and queues for checker review; independent sanctions screening required
                 </p>
               </div>
             </div>
@@ -1114,7 +1109,7 @@ export function PaymentsFactoryView({
           <div className="surface">
             <div className="surface-header">
               <div>
-                <h2 className="surface-title">Corporate Beneficiary Allowlist</h2>
+                <h2 className="surface-title">Corporate Beneficiaries</h2>
                 <p className="surface-sub">
                   Only ACTIVE beneficiaries can receive allowlist-linked corporate payments
                 </p>

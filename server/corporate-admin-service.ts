@@ -195,7 +195,7 @@ export function assertAccountPermission(params: {
         return;
       }
     }
-    return;
+    throw new DomainHttpError(403, 'Account entitlement is not granted');
   }
 
   if (link.status !== 'ACTIVE' || !link.permissions.includes(params.permission)) {

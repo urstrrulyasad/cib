@@ -1,0 +1,35 @@
+# Verification and scope
+
+The runnable root application was inspected and exercised in an isolated Linux workspace with Node 24.24.0, using synthetic seeded company/persona data. No real bank, customer data, external credentials, or financial transaction was involved.
+
+The integration suite sends HTTP requests to Express on an ephemeral loopback port. Its fake Ollama server validates the request/response contract and injects malformed, adversarial and oversized responses. It does not measure model quality or test actual model weights.
+
+## Observed results
+
+- TypeScript compile check: passed.
+- HTTP integration: **22/22 passed**.
+- Production Vite build: passed.
+- Browser smoke tests (desktop/mobile, navigation and assistant): **3/3 passed**.
+- npm audit: zero known vulnerabilities reported at scan time.
+
+## Reproduce
+
+```bash
+npm ci
+npm run lint
+npm test
+npm run build
+npm audit --audit-level=high
+npx playwright install chromium
+npm run test:e2e
+```
+
+Coverage: company switching and scope; explicit account permissions; assistant auth and cross-tenant/actor rejection; rules-mode honesty; LLM payload privacy and safe failure; prompt injection and tool-call rejection; manually reviewable text extraction and evidence validation; document upload rejection; risk review not sanctions clearance; amount and beneficiary validation; server-owned risk review; duplicate payment replay and conflicting idempotency; maker separation; checker rejection/hold release; current cash and regional module reads; browser navigation, persona switch, assistant conversation reset, and mobile viewport.
+
+The stock Chromium download was blocked in the execution environment; the browser smoke tests were executed with a temporary compatible headless Chromium from an npm package outside the repository. CI downloads normal Playwright Chromium.
+
+## Limits and release gates
+
+These are targeted regression, integration and smoke tests, not exhaustive coverage of every route, approval policy, jurisdiction, integration, browser or device. The Java 25 / Spring Boot services and historical frontend were not built or tested (no Maven/JDK 25 available). The actual Ollama runtime/model inference was not executed; no model-quality, language accuracy, latency, GPU, or load claims. No real bank rails, external identity providers, performance, concurrency, failover, accessibility certification, regulatory assessment, or independent penetration test was performed. Dependency scanning checks published npm advisories at scan time, not application exploitability.
+
+Do not deploy as an actual bank. See the architecture guide for security and production gates.

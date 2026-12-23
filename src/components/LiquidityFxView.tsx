@@ -33,7 +33,6 @@ type LiquiditySubTab = 'sweeps' | 'pooling' | 'fx' | 'intercompany';
 export function LiquidityFxView({
   workspace,
   fxRates,
-  aiConfigured,
   onRefresh,
   onNotify,
 }: LiquidityFxViewProps) {
@@ -164,10 +163,10 @@ export function LiquidityFxView({
       setPrediction(result);
       onNotify(
         'success',
-        `AI Liquidity Engine generated ${result.proposals.length} sweep recommendations.`,
+        `Current available cash calculated. No forecast generated.`,
       );
     } catch (err) {
-      onNotify('error', apiErrorMessage(err, 'AI predictive liquidity engine failed.'));
+      onNotify('error', apiErrorMessage(err, 'Cash calculation failed.'));
     } finally {
       setPredicting(false);
     }
@@ -360,7 +359,7 @@ export function LiquidityFxView({
             className={subTab === 'sweeps' ? 'active' : ''}
             onClick={() => setSubTab('sweeps')}
           >
-            Sweeps &amp; AI Forecast
+            Sweeps &amp; cash snapshot
           </button>
           {poolingFxEnabled && (
             <button
@@ -408,10 +407,9 @@ export function LiquidityFxView({
           <div className="surface">
             <div className="surface-header">
               <div>
-                <h2 className="surface-title">AI Predictive Liquidity &amp; FX Sweeping Engine</h2>
+                <h2 className="surface-title">Current available cash</h2>
                 <p className="surface-sub">
-                  Analyzes multi-currency idle balances, upcoming obligations, and FX spots to
-                  propose yield-optimizing sweeps (all executions require Maker-Checker approval)
+                  Calculates available cash using simulated FX rates. No forecast or automated sweep proposals.
                 </p>
               </div>
               <button
@@ -420,37 +418,32 @@ export function LiquidityFxView({
                 disabled={predicting}
                 onClick={handleRunAiPrediction}
               >
-                {predicting
-                  ? 'Forecasting Liquidity...'
-                  : aiConfigured
-                    ? 'Generate AI Forecast & Sweeps'
-                    : 'Generate Forecast (Requires Key)'}
+                {predicting ? 'Calculating cash...' : 'Calculate available cash'}
               </button>
             </div>
 
             {!prediction ? (
               <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                Click <strong>Generate AI Forecast &amp; Sweeps</strong> to compute a 30-day
-                cashflow projection and actionable cross-currency sweep proposals for{' '}
+                Calculate present available cash for{' '}
                 {corporate.name}.
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div className="kpi-grid-3">
                   <div className="kpi-cell">
-                    <div className="kpi-label">30-Day Net Projection</div>
+                    <div className="kpi-label">Available cash (demo USD equivalent)</div>
                     <div className="kpi-value">
                       {formatCompactUsd(prediction.net30dProjectionUsd)}
                     </div>
                   </div>
                   <div className="kpi-cell">
-                    <div className="kpi-label">Idle Cash Identified</div>
+                    <div className="kpi-label">Idle cash estimate</div>
                     <div className="kpi-value">
-                      {formatCompactUsd(prediction.idleCashIdentifiedUsd)}
+                      Not calculated
                     </div>
                   </div>
                   <div className="kpi-cell">
-                    <div className="kpi-label">Actionable Proposals</div>
+                    <div className="kpi-label">Automated proposals</div>
                     <div className="kpi-value">{prediction.proposals.length}</div>
                   </div>
                 </div>
