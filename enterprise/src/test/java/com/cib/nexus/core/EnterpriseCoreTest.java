@@ -350,4 +350,116 @@ class EnterpriseCoreTest {
         var callback=request("POST","/payments/"+UUID.randomUUID()+"/clearing-callback",token("gulf-checker"),"{}",null);
         assertThat(callback.status).isIn(404,405);
     }
+
+    Reply stage(String id,String subject,String kind,Map<String,Object> payload)throws Exception{
+        return request("POST","/governance/"+id,token(subject),JSON.writeValueAsString(Map.of("kind",kind,"payload",payload)),null);
+    }
+    Reply govern(String id,String subject,String action)throws Exception{
+        return request("POST","/governance/"+id+"/decision",token(subject),JSON.writeValueAsString(Map.of("action",action)),null);
+    }
+    @Test void javaWorkspaceUsesActualMembershipAndRights()throws Exception{
+        var w=get("/workspace","gulf-maker");
+        assertThat(w.status).isEqualTo(200);assertThat(w.body.get("profile").get("actorId").asText()).isEqualTo("maker");
+        assertThat(w.body.get("accounts").size()).isEqualTo(2);
+        assertThat(w.body.get("accounts").get(0).get("canInitiate").asBoolean()).isTrue();
+        assertThat(get("/workspace","gulf-viewer").body.get("accounts").get(0).get("canInitiate").asBoolean()).isFalse();
+        assertThat(get("/workspace","gulf-admin-maker").body.get("accounts").size()).isZero();
+        assertThat(get("/governance","gulf-maker").status).isEqualTo(403);
+        assertThat(get("/governance","asia-admin-maker").body.toString()).doesNotContain("gulf-maker","Synthetic Gulf Supplier");
+    }
+    @Test void governanceRequiresIndependentApprovalAndRevocationIsImmediate()throws Exception{
+        String member="member-"+unique(),subject="subject-"+unique(),create=unique();
+        Map<String,Object> payload=Map.of("id",member,"subject",subject,"role","MAKER","active",true);
+        assertThat(stage(create,"gulf-maker","MEMBER",payload).status).isEqualTo(403);
+        assertThat(stage(create,"gulf-admin-maker","MEMBER",payload).status).isEqualTo(201);
+        assertThat(stage(create,"gulf-admin-maker","MEMBER",payload).body.get("id").asText()).isEqualTo(create);
+        assertThat(stage(unique(),"gulf-admin-maker","MEMBER",payload).status).isEqualTo(409);
+        assertThat(get("/me",subject).status).isEqualTo(403);
+        assertThat(govern(create,"gulf-admin-maker","APPROVE").status).isEqualTo(403);
+        assertThat(govern(create,"asia-admin-checker","APPROVE").status).isEqualTo(404);
+        assertThat(govern(create,"gulf-admin-checker","APPROVE").status).isEqualTo(200);
+        assertThat(get("/me",subject).status).isEqualTo(200);
+        assertThat(get("/accounts",subject).body.size()).isZero();
+        String ent=unique();
+        assertThat(stage(ent,"gulf-admin-maker","ENTITLEMENT",Map.of("memberId",member,"accountId","operating","canView",true,"canInitiate",true,"canApprove",false,"approvalLimitMinor",0)).status).isEqualTo(201);
+        assertThat(govern(ent,"gulf-admin-checker","APPROVE").status).isEqualTo(200);
+        assertThat(get("/accounts",subject).body.size()).isEqualTo(1);
+        String disable=unique();
+        assertThat(stage(disable,"gulf-admin-maker","MEMBER",Map.of("id",member,"subject",subject,"role","MAKER","active",false)).status).isEqualTo(201);
+        assertThat(govern(disable,"gulf-admin-checker","APPROVE").status).isEqualTo(200);
+        assertThat(get("/me",subject).status).isEqualTo(403);
+        assertThat(govern(create,"gulf-admin-checker","APPROVE").status).isEqualTo(409);
+        assertThat(stage(unique(),"gulf-admin-maker","MEMBER",Map.of("id",member,"subject","new-subject","role","MAKER","active",true)).status).isEqualTo(409);
+        assertThat(stage(unique(),"gulf-admin-maker","MEMBER",Map.of("id","elevated","subject","elevated","role","ADMIN_CHECKER","active",true)).status).isEqualTo(400);
+    }
+    @Test void beneficiaryAndPolicyChangesAreReviewable()throws Exception{
+        String bid="ben-"+unique(),rid=unique();
+        Map<String,Object> b=Map.of("id",bid,"name","Approved synthetic supplier","country","AE","currency","AED","active",true);
+        assertThat(stage(rid,"gulf-admin-maker","BENEFICIARY",b).status).isEqualTo(201);
+        assertThat(quote("operating",bid,"1","gulf-maker").status).isEqualTo(404);
+        assertThat(govern(rid,"gulf-admin-checker","REJECT").status).isEqualTo(200);
+        assertThat(quote("operating",bid,"1","gulf-maker").status).isEqualTo(404);
+        String next=unique();assertThat(stage(next,"gulf-admin-maker","BENEFICIARY",b).status).isEqualTo(201);
+        assertThat(govern(next,"gulf-admin-checker","APPROVE").status).isEqualTo(200);
+        assertThat(quote("operating",bid,"1","gulf-maker").status).isEqualTo(201);
+        String policy=unique();
+        assertThat(stage(policy,"gulf-admin-maker","POLICY",Map.of("accountId","bahrain","thresholdMinor",1,"slaMinutes",30,"approvals",3)).status).isEqualTo(201);
+        assertThat(govern(policy,"gulf-admin-checker","APPROVE").status).isEqualTo(200);
+        try{
+            var quote=quote("bahrain","bh-supplier","1","gulf-maker");
+            var payment=submit(quote.body.get("id").asText(),unique(),"gulf-maker","Three-level policy");
+            assertThat(payment.status).isEqualTo(201);assertThat(payment.body.get("requiredApprovals").asInt()).isEqualTo(3);
+            assertThat(decision(payment.body.get("id").asText(),"REJECT","gulf-checker").status).isEqualTo(200);
+        }finally{jdbc.update("UPDATE cib_core.approval_policy SET high_value_approvals=2,second_approval_threshold_minor=1000000,sla_minutes=1440 WHERE corporate_id='gulf-demo' AND account_id='bahrain'");}
+    }
+    @Test void atomicBatchReplayAndInsufficientFundsRollback()throws Exception{
+        long before=available();
+        String q1=newQuote("10"),q2=newQuote("20"),key=unique();
+        var batch=Map.of("accountId","operating","items",List.of(Map.of("quoteId",q1,"purpose","Invoice 1"),Map.of("quoteId",q2,"purpose","Invoice 2")));
+        String json=JSON.writeValueAsString(batch);
+        var r=request("POST","/batches",token("gulf-maker"),json,key);assertThat(r.status).as(r.toString()).isEqualTo(201);
+        assertThat(available()).isEqualTo(before-3200);
+        var replay=request("POST","/batches",token("gulf-maker"),json,key);assertThat(replay.status).isEqualTo(200);assertThat(replay.body.get("id").asText()).isEqualTo(r.body.get("id").asText());
+        for(var p:r.body.get("payments"))assertThat(decision(p.get("id").asText(),"REJECT","gulf-checker").status).isEqualTo(200);
+        assertThat(available()).isEqualTo(before);
+        String big=java.math.BigDecimal.valueOf(before/2+1,2).toPlainString();
+        String one=newQuote(big),two=newQuote(big);
+        String over=JSON.writeValueAsString(Map.of("accountId","operating","items",List.of(Map.of("quoteId",one,"purpose","One"),Map.of("quoteId",two,"purpose","Two"))));
+        assertThat(request("POST","/batches",token("gulf-maker"),over,unique()).status).isEqualTo(409);
+        assertThat(available()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cib_core.payment WHERE quote_id IN (?::uuid,?::uuid)",Long.class,one,two)).isZero();
+    }
+
+    @Test void realPortalBrowserFlow()throws Exception{
+        org.junit.jupiter.api.Assumptions.assumeTrue("true".equals(System.getenv("CIB_RUN_PORTAL_TEST")),"Opt-in full portal integration; requires Node 24, npm ci, npm run build and Chromium");
+        var process=new ProcessBuilder("node","scripts/test-enterprise-flow.ts").directory(new java.io.File("..")).redirectErrorStream(true).start();
+        try{
+            process.getOutputStream().write(JSON.writeValueAsBytes(Map.of("core","http://127.0.0.1:"+port,"maker",token("gulf-maker"),"checker",token("gulf-checker"),"adminMaker",token("gulf-admin-maker"),"adminChecker",token("gulf-admin-checker"))));
+            process.getOutputStream().close();
+            assertThat(process.waitFor(100,TimeUnit.SECONDS)).as("Full browser test completed").isTrue();
+            String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(process.exitValue()).as(output).isZero();
+            assertThat(output).contains("PASS: actual browser");
+        }finally{process.destroyForcibly();}
+    }
+
+    @Test void syntheticFxQuoteLocksExactDestinationAmountAndSourcePosting()throws Exception{
+        long before=available();
+        var q=quote("operating","india-supplier","10.01","gulf-maker");
+        assertThat(q.status).as(q.toString()).isEqualTo(201);
+        assertThat(q.body.get("receiveCurrency").asText()).isEqualTo("INR");
+        assertThat(q.body.get("receiveMinor").asLong()).isEqualTo(22523);
+        assertThat(q.body.get("totalMinor").asLong()).isEqualTo(1101);
+        assertThat(q.body.get("fxRate").asText()).isEqualTo("22.5");
+        // Changing the rate card does not mutate the locked quote.
+        jdbc.update("UPDATE cib_core.fx_corridor SET rate=23 WHERE corporate_id='gulf-demo' AND source_currency='AED' AND destination_currency='INR'");
+        try{
+            var payment=submit(q.body.get("id").asText(),unique(),"gulf-maker","FX invoice");
+            assertThat(payment.status).as(payment.toString()).isEqualTo(201);assertThat(payment.body.get("receiveMinor").asLong()).isEqualTo(22523);
+            assertThat(available()).isEqualTo(before-1101);
+            assertThat(decision(payment.body.get("id").asText(),"REJECT","gulf-checker").status).isEqualTo(200);
+            assertThat(available()).isEqualTo(before);
+            assertThat(quote("bahrain","india-supplier","1","gulf-maker").status).isEqualTo(400);
+        }finally{jdbc.update("UPDATE cib_core.fx_corridor SET rate=22.5 WHERE corporate_id='gulf-demo' AND source_currency='AED' AND destination_currency='INR'");}
+    }
 }

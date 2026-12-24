@@ -15,6 +15,8 @@ class BankingController {
     record DecisionRequest(String action){}
     private final BankingService bank;
     BankingController(BankingService bank){this.bank=bank;}
+    @GetMapping("/me") BankingService.Profile me(@AuthenticationPrincipal Jwt jwt){return bank.profile(jwt);}
+    @GetMapping("/workspace") BankingService.Workspace workspace(@AuthenticationPrincipal Jwt jwt){return bank.workspace(jwt);}
     @GetMapping("/accounts") List<BankingService.Account> accounts(@AuthenticationPrincipal Jwt jwt){return bank.accounts(jwt);}
     @GetMapping("/beneficiaries") List<BankingService.Beneficiary> beneficiaries(@AuthenticationPrincipal Jwt jwt){return bank.beneficiaries(jwt);}
     @PostMapping("/quotes") @ResponseStatus(HttpStatus.CREATED)

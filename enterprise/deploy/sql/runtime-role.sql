@@ -22,3 +22,9 @@ GRANT UPDATE (id) ON cib_core.payment_quote TO cib_runtime;
 GRANT UPDATE (id) ON cib_core.member,cib_core.corporate,cib_core.beneficiary TO cib_runtime;
 GRANT UPDATE (member_id) ON cib_core.entitlement TO cib_runtime;
 GRANT UPDATE (account_id) ON cib_core.approval_policy TO cib_runtime;
+-- Governance decisions are mediated by the fixed function, not direct
+-- UPDATE privilege on member, entitlement, beneficiary or approval_policy.
+GRANT INSERT ON cib_core.governance_request TO cib_runtime;
+GRANT UPDATE (status,decided_at) ON cib_core.governance_request TO cib_runtime;
+GRANT EXECUTE ON FUNCTION cib_core.decide_governance(varchar,uuid,varchar,varchar) TO cib_runtime;
+GRANT INSERT ON cib_core.payment_batch,cib_core.payment_batch_item TO cib_runtime;
