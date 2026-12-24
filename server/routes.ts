@@ -1,3 +1,4 @@
+import { planCash,previewErp,statementRows } from './treasury-workbench.ts';
 import { authMode, createPilotIdentityRouter, pilotToken, pilotSession, sameOrigin, type PilotIdentityConfig } from './pilot-auth.ts';
 import { type DurableState } from './durable-state.ts';
 import { positiveMoney } from './money.ts';
@@ -294,8 +295,8 @@ export function createCibApiRouter(options: {identity?:PilotIdentityConfig;state
   router.use((req,res,next)=>{
     if(authMode()!=='oidc')return next();
     if(req.method==='GET' && req.path==='/platform/capabilities')return next();
-    const reads=new Set(['/pilot/v1/workspace','/pilot/v1/countries']);
-    const writes=new Set(['/cib/v1/payments/quote','/cib/v1/payments','/cib/v1/ai/copilot','/cib/v1/ai/parse-payment','/pilot/v1/reconcile']);
+    const reads=new Set(['/pilot/v1/workspace','/pilot/v1/countries','/pilot/v1/statement','/pilot/v1/journal']);
+    const writes=new Set(['/cib/v1/payments/quote','/cib/v1/payments','/cib/v1/ai/copilot','/cib/v1/ai/parse-payment','/pilot/v1/reconcile','/pilot/v1/cash-plan','/pilot/v1/erp-preview']);
     const decision=req.method==='POST'&&/^\/cib\/v1\/approvals\/[^/]+\/decision$/.test(req.path);
     if(!((req.method==='GET'&&reads.has(req.path))||(req.method==='POST'&&writes.has(req.path))||decision)){
       throw new DomainHttpError(404,'Module not available in authenticated pilot mode');
@@ -325,7 +326,7 @@ export function createCibApiRouter(options: {identity?:PilotIdentityConfig;state
     res.json({
       corporate:corporates.find(c=>c.id===corporateId),actor:{id:actor.id,name:actor.name,role:actor.role},
       accounts:visible.map(a=>({...a,canDebit:debitIds.has(a.id),canApprove:reviewIds.has(a.id)})),
-      beneficiaries:paymentEnabled?beneficiaries.filter(b=>b.corporateId===corporateId&&b.status==='ACTIVE'&&b.sanctionsStatus!=='HIT').map(b=>({id:b.id,name:b.name,country:b.country,currency:b.currency,accountSuffix:b.iban.slice(-4)})):[],
+      beneficiaries:paymentEnabled?beneficiaries.filter(b=>b.corporateId===corporateId&&b.status==='ACTIVE'&&b.sanctionsStatus==='CLEAR').map(b=>({id:b.id,name:b.name,country:b.country,currency:b.currency,accountSuffix:b.iban.slice(-4)})):[],
       payments:availablePayments.map(p=>({id:p.id,beneficiaryName:p.beneficiaryName,amount:p.amount,currency:p.currency,status:p.status,createdAt:p.createdAt,fromAccountId:p.fromAccountId,approvalRequestId:p.approvalRequestId})),
       approvals:approvalRequests.filter(a=>a.corporateId===corporateId&&a.domain==='PAYMENT'&&approvalIds.has(a.entityId)).map(a=>({id:a.id,summary:a.summary,amount:a.amount,currency:a.currency,status:a.status,expiresAt:a.expiresAt,canDecide:a.status==='IN_REVIEW'&&Date.parse(a.expiresAt)>Date.now()&&!!a.sourceAccountId&&reviewIds.has(a.sourceAccountId)&&a.makerId!==actor.id&&a.stages.some(s=>s.stageOrder===a.currentStageOrder&&(s.requiredRole===actor.role||(s.requiredRole==='CHECKER'&&actor.role==='TREASURER')))})),
       aiConfigured:aiModelConfigured(),assistantEnabled:isCorporateFeatureEnabled(corporateId,'FEAT_AI_COPILOT_DRAWER'),paymentEnabled,
@@ -340,6 +341,33 @@ export function createCibApiRouter(options: {identity?:PilotIdentityConfig;state
     res.json(result);
   });
 
+
+  router.post('/pilot/v1/cash-plan',(req,res)=>{
+    if(authMode()==='demo'&&!extractBearerToken(req))throw new DomainHttpError(401,'Session required');
+    const {corporateId,actor}=resolveTenantContext(req);
+    assertCorporateFeatureEnabled(corporateId,'MENU_ACCOUNTS_VAM');
+    res.json(planCash(corporateId,actor.id,req.body?.accountId,req.body?.rows));
+  });
+  router.post('/pilot/v1/erp-preview',(req,res)=>{
+    if(authMode()==='demo'&&!extractBearerToken(req))throw new DomainHttpError(401,'Session required');
+    const {corporateId,actor}=resolveTenantContext(req);
+    assertCorporateFeatureEnabled(corporateId,'MENU_PAYMENTS');
+    res.json(previewErp(corporateId,actor,req.body?.rows));
+  });
+  router.get('/pilot/v1/statement',(req,res)=>{
+    if(authMode()==='demo'&&!extractBearerToken(req))throw new DomainHttpError(401,'Session required');
+    const {corporateId,actor}=resolveTenantContext(req);
+    assertCorporateFeatureEnabled(corporateId,'MENU_ACCOUNTS_VAM');
+    res.json(statementRows(corporateId,actor.id,req.query.accountId));
+  });
+  router.get('/pilot/v1/journal',(req,res)=>{
+    const {corporateId,actor}=resolveTenantContext(req);
+    assertCorporateFeatureEnabled(corporateId,'MENU_ACCOUNTS_VAM');
+    if(!options.state)throw new DomainHttpError(404,'Durable journal is available in authenticated mode');
+    const account=strictAiAccounts(corporateId,actor.id).find(a=>a.id===req.query.accountId);
+    if(!account)throw new DomainHttpError(403,'Account entitlement required');
+    res.json(options.state.journal(corporateId,account.id));
+  });
 
   // Corporate DB-Backed Module & Feature Flag Enforcement (Fail-Closed)
   router.use((req: Request, _res: Response, next: NextFunction) => {
@@ -1061,7 +1089,7 @@ export function createCibApiRouter(options: {identity?:PilotIdentityConfig;state
       if (!allowlistBen) {
         throw new DomainHttpError(404, 'Selected allowlist beneficiary not found');
       }
-      if (allowlistBen.status !== 'ACTIVE') {
+      if (allowlistBen.status !== 'ACTIVE' || (authMode()==='oidc' && allowlistBen.sanctionsStatus!=='CLEAR')) {
         throw new DomainHttpError(
           409,
           `Beneficiary "${allowlistBen.name}" is ${allowlistBen.status} and cannot receive payments until approved`,
@@ -1188,7 +1216,7 @@ export function createCibApiRouter(options: {identity?:PilotIdentityConfig;state
 
     const now = new Date().toISOString();
     const paymentId = `pay-${crypto.randomUUID()}`;
-    const deferredClearing = Boolean(body.deferredClearing);
+    const deferredClearing = authMode()==='oidc' || Boolean(body.deferredClearing);
     const payment: PaymentOrder = {
       id: paymentId,
       corporateId,

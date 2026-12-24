@@ -1,3 +1,4 @@
+import type {ErpDraft} from './TreasuryWorkbench';
 import { useEffect, useState } from 'react';
 import { apiErrorMessage } from '../lib/api-error';
 import {
@@ -28,6 +29,8 @@ interface PaymentsFactoryViewProps {
   markets: Market[];
   aiConfigured: boolean;
   externalDraft?: ParsedPaymentDraft | null;
+  externalErpDraft?: ErpDraft|null;
+  onClearErpDraft?:()=>void;
   onClearExternalDraft?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (kind: 'success' | 'error', text: string) => void;
@@ -47,6 +50,8 @@ export function PaymentsFactoryView({
   markets,
   aiConfigured,
   externalDraft,
+  externalErpDraft,
+  onClearErpDraft,
   onClearExternalDraft,
   onRefresh,
   onNotify,
@@ -156,6 +161,19 @@ export function PaymentsFactoryView({
     setRiskDossier(null);
     onClearExternalDraft?.();
   }, [accounts, externalDraft, onClearExternalDraft]);
+
+  useEffect(()=>{
+    if(!externalErpDraft)return;
+    const account=accounts.find(a=>a.id===externalErpDraft.account),ben=activeBeneficiaries.find(b=>b.id===externalErpDraft.beneficiary);
+    if(account&&ben){
+      setSubTab('WIRE');setParseResult(null);setFromAccountId(account.id);setFromVirtualAccountId('');
+      setSelectedBeneficiaryId(ben.id);setBeneficiaryName(ben.name);setBeneficiaryIban(ben.iban);setToCountry(ben.country);
+      setPaymentType(account.country===ben.country?'DEMO_DOMESTIC':'DEMO_CROSS_BORDER');setAmount(externalErpDraft.amount);setPurpose(externalErpDraft.purpose);
+      setLockedQuote(null);setRiskDossier(null);setIdempotencyKey(createNewIdempotencyKey());setChargeBearer('OUR');setDeferredClearing(false);
+      onNotify('success','ERP row loaded as a draft. Review the payment details and quote before submission.');
+    }
+    onClearErpDraft?.();
+  },[externalErpDraft,accounts,activeBeneficiaries,onClearErpDraft,onNotify]);
 
   function handleSelectAllowlistBeneficiary(benId: string) {
     setSelectedBeneficiaryId(benId);

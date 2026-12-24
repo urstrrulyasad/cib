@@ -19,6 +19,8 @@ import {
   FX_RATES,
   idempotencyDigests,
   lockedQuotes,
+  ledgerEntries,
+  virtualAccounts,
   MARKETS,
   payments,
   payrollBatches,
@@ -550,11 +552,12 @@ export function submitBillPayment(params: {
  */
 export function applyPaymentClearingCallback(params: {
   corporateId: string;
-  actor: CorporateMember;
+  actor: Pick<CorporateMember,'id'|'name'>;
   paymentId: string;
   outcome: 'SETTLED' | 'FAILED';
   clearingReference?: string;
   correlationId: string;
+  simulated?: boolean;
 }): PaymentOrder {
   const payment = payments.find(
     (p) => p.id === params.paymentId && p.corporateId === params.corporateId,
@@ -570,12 +573,16 @@ export function applyPaymentClearingCallback(params: {
   const totalDebit=debitTotal(payment.amount,payment.feeAmount??0,payment.chargeBearer,payment.currency);
   const account = accounts.find((a) => a.id === payment.fromAccountId);
 
+  if (!account||account.corporateId!==payment.corporateId||account.currency!==payment.currency||account.holdAmount<totalDebit)throw new DomainHttpError(409,'Clearing source hold is inconsistent');
   if (params.outcome === 'SETTLED') {
     if (account) {
       account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalDebit,account.currency));
       account.ledgerBalance = subtractMoney(account.ledgerBalance,totalDebit,account.currency);
       account.version += 1;
       account.updatedAt = now;
+      ledgerEntries.unshift({id:crypto.randomUUID(),corporateId:payment.corporateId,accountId:account.id,virtualAccountId:payment.fromVirtualAccountId??null,
+        entryGroupId:payment.id,direction:'DEBIT',amount:totalDebit,currency:payment.currency,balanceAfter:account.ledgerBalance,reference:payment.id.toUpperCase(),
+        description:params.simulated?'Synthetic clearing settlement':'Clearing settlement',createdAt:now});
     }
     payment.status = 'SETTLED';
     payment.cbaDispatchRef = params.clearingReference?.trim() || payment.cbaDispatchRef;
@@ -584,7 +591,7 @@ export function applyPaymentClearingCallback(params: {
       {
         state: 'SETTLED',
         at: now,
-        note: `Core bank clearing confirmation (${payment.cbaDispatchRef ?? 'CBA'})`,
+        note: `${params.simulated?'Sandbox':'Core bank'} clearing confirmation (${payment.cbaDispatchRef ?? 'CBA'})`,
       },
     ];
   } else {
@@ -594,13 +601,17 @@ export function applyPaymentClearingCallback(params: {
       account.version += 1;
       account.updatedAt = now;
     }
+    if(payment.fromVirtualAccountId){
+      const vam=virtualAccounts.find(v=>v.id===payment.fromVirtualAccountId&&v.corporateId===payment.corporateId);
+      if(vam){vam.allocatedBalance=addMoney(vam.allocatedBalance,payment.amount,payment.currency);vam.version=(vam.version??1)+1;}
+    }
     payment.status = 'FAILED';
     payment.stateHistory = [
       ...(payment.stateHistory ?? []),
       {
         state: 'FAILED',
         at: now,
-        note: 'Core bank clearing failure; reserved funds returned to available balance',
+        note: 'Clearing failure; reserved funds returned to available balance',
       },
     ];
   }

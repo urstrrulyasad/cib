@@ -32,6 +32,8 @@ import { LiquidityFxView } from './components/LiquidityFxView';
 import { PaymentsFactoryView } from './components/PaymentsFactoryView';
 import { SpecsViewerView } from './components/SpecsViewerView';
 import { TradeFinanceView } from './components/TradeFinanceView';
+import { DemoTreasuryWorkbench } from './components/DemoTreasuryWorkbench';
+import type { ErpDraft } from './components/TreasuryWorkbench';
 import { TreasuryHubView } from './components/TreasuryHubView';
 import { apiErrorMessage } from './lib/api-error';
 import {
@@ -65,7 +67,10 @@ export type NavTab =
   | 'ops'
   | 'admin'
   | 'identity'
-  | 'specs';
+  | 'specs'
+  | 'cash-plan'
+  | 'statement'
+  | 'erp-import';
 
 interface NavMenuItem {
   id: NavTab;
@@ -105,6 +110,12 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
         featureKey: 'MENU_PAYMENTS',
       },
       {
+        id:'erp-import',label:'ERP import',keywords:'erp import csv payment review',icon:FileText,featureKey:'MENU_PAYMENTS',
+      },
+      {
+        id:'statement',label:'Statements',keywords:'statement export csv ledger',icon:BookOpen,featureKey:'MENU_ACCOUNTS_VAM',
+      },
+      {
         id: 'approvals',
         label: 'Approvals',
         keywords: 'approvals maker checker quorum authorization workflow',
@@ -116,6 +127,9 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
   {
     group: 'Treasury & Trade',
     items: [
+      {
+        id:'cash-plan',label:'Cash planner',keywords:'cash scenario 30 days forecast shortfall',icon:Coins,featureKey:'MENU_ACCOUNTS_VAM',
+      },
       {
         id: 'liquidity',
         label: 'Cash & FX',
@@ -208,6 +222,7 @@ export function App() {
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [pendingErpDraft,setPendingErpDraft]=useState<ErpDraft|null>(null);
   const [pendingParsedDraft, setPendingParsedDraft] = useState<ParsedPaymentDraft | null>(null);
   const [liveAlerts, setLiveAlerts] = useState<NotificationAlert[]>([]);
   const [unreadAlertsCount, setUnreadAlertsCount] = useState<number>(0);
@@ -327,7 +342,7 @@ export function App() {
       bootstrap.members.find((m) => m.corporateId === nextCorpId)?.id ?? '';
     setWorkspace(null);
     setCopilotOpen(false);
-    setPendingParsedDraft(null);
+    setPendingParsedDraft(null);setPendingErpDraft(null);
     setCorporateId(nextCorpId);
     setActorId(defaultActor);
     setBanner(null);
@@ -345,7 +360,7 @@ export function App() {
   async function handleActorChange(nextActorId: string) {
     setWorkspace(null);
     setCopilotOpen(false);
-    setPendingParsedDraft(null);
+    setPendingParsedDraft(null);setPendingErpDraft(null);
     setActorId(nextActorId);
     setBanner(null);
     try {
@@ -708,12 +723,15 @@ export function App() {
                 />
               )}
 
+              {(activeTab==='cash-plan'||activeTab==='statement'||activeTab==='erp-import')&&<DemoTreasuryWorkbench key={corporateId+':'+actorId+':'+activeTab} corporateId={corporateId} actorId={actorId} mode={activeTab==='cash-plan'?'cash':activeTab==='statement'?'statement':'erp'} onDraft={draft=>{setPendingParsedDraft(null);setPendingErpDraft(draft);navigateSafely('payments');}}/>}
               {activeTab === 'payments' && (
                 <PaymentsFactoryView
                   workspace={workspace}
                   markets={bootstrap.markets}
                   aiConfigured={bootstrap.aiConfigured}
                   externalDraft={pendingParsedDraft}
+                  externalErpDraft={pendingErpDraft}
+                  onClearErpDraft={()=>setPendingErpDraft(null)}
                   onClearExternalDraft={() => setPendingParsedDraft(null)}
                   onRefresh={refreshWorkspace}
                   onNotify={notify}

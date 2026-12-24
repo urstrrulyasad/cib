@@ -4,6 +4,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { authMode, loadPilotIdentityConfig } from './server/pilot-auth.ts';
 import { DurableState } from './server/durable-state.ts';
+import { processSandboxClearing } from './server/sandbox-clearing.ts';
 import { sweepExpiredApprovals } from './server/approval-engine.ts';
 import { createCibApiRouter } from './server/routes.ts';
 
@@ -23,8 +24,10 @@ async function startServer() {
   app.use('/api', createCibApiRouter({identity,state}));
   if(state){
     const durable=state;
-    const expire=()=>{try{durable.transaction(()=>sweepExpiredApprovals());}catch{console.error('Banking checkpoint expiry sweep failed');}};
+    const expire=()=>{try{durable.transaction(()=>sweepExpiredApprovals(undefined,undefined,'PAYMENT'));}catch{console.error('Banking checkpoint expiry sweep failed');}};
     expire();setInterval(expire,30000).unref();
+    let clearingPaused=false;const clear=()=>{if(clearingPaused)return;try{durable.transaction(()=>processSandboxClearing());}catch{clearingPaused=true;console.error('Sandbox clearing paused; operator review and restart required');}};
+    clear();setInterval(clear,2000).unref();
   }
 
   const isProd = process.env.NODE_ENV === 'production';

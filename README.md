@@ -14,11 +14,11 @@ cp .env.example .env
 npm run dev
 ```
 
-Open <http://127.0.0.1:3000>. Choose a demo company and persona; select Maker to initiate a simulated payment and Checker to review it. The dashboard separates cash, approvals and accounts; draft and review flows are distinct. The app binds loopback by default. Do not set `CIB_DEMO_BIND_ALL=true` on a shared or public network.
+Open <http://127.0.0.1:3000>. Choose a demo company and persona; select Maker to initiate a simulated payment and Checker to review it. The dashboard separates cash, approvals and accounts; draft and review flows are distinct. Cash planner, ERP import and statement export are also accessible in the default demo without an IdP. The durable journal and asynchronous clearing worker are authenticated-pilot-only. The app binds loopback by default. Do not set `CIB_DEMO_BIND_ALL=true` on a shared or public network.
 
 ## Authenticated synthetic pilot (optional)
 
-The restricted pilot provides external organization OIDC/MFA sign-in, a secure cookie session, account-scoped payments/approvals, versioned SQLite checkpoint storage, EUR/Gulf/Asia currency precision, read-only reconciliation, and a simpler English/Arabic workspace. It requires an authorized test IdP and HTTPS reverse proxy. See the [authenticated pilot setup and security boundaries](docs/AUTHENTICATED-PILOT.md). The demo above is still the default; neither mode moves real money.
+The restricted pilot provides external organization OIDC/MFA sign-in, a secure cookie session, account-scoped payments/approvals, atomic SQLite checkpoint and balanced payment journal, Gulf/Asia currency precision, asynchronous synthetic clearing, statements and reconciliation, a 30-day cash scenario planner and ERP CSV payment review, and a simpler English/Arabic workspace. It requires an authorized test IdP and HTTPS reverse proxy. See the [authenticated pilot setup and security boundaries](docs/AUTHENTICATED-PILOT.md) and [treasury workbench user guide](docs/TREASURY-WORKBENCH.md). The demo above is still the default; neither mode moves real money.
 
 ## Optional private pretrained language model
 
@@ -36,6 +36,8 @@ CIB_AI_PROVIDER=ollama
 CIB_OLLAMA_URL=http://127.0.0.1:11434
 CIB_OLLAMA_MODEL=qwen3:8b
 ```
+
+Run the optional **real local-model smoke evaluation** with `CIB_FEATURE_DB_PATH=:memory: npm run test:llm` after installing and configuring the model. It checks English and Arabic extraction, intent and safe failure; it is not part of normal CI.
 
 Try “Show balances” or “What payments are waiting for approval?” in the assistant. On the Banking assistant page or Payments, paste a **synthetic** remittance instruction, for example:
 
@@ -60,6 +62,7 @@ npm run test:e2e
 
 - [Regional market research and roadmap](docs/MARKET-RESEARCH.md)
 - [AI architecture, threat model and integration guide](docs/AI-NATIVE-ARCHITECTURE.md)
+- [Treasury workbench, journal and synthetic clearing](docs/TREASURY-WORKBENCH.md)
 - [Verification and limitations](docs/VERIFICATION.md)
 - [Existing API designs and implementation plans](docs/)
 

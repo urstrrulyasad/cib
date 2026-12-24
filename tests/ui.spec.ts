@@ -61,3 +61,69 @@ test('authenticated pilot UI has no persona picker, supports Arabic RTL and revi
  await page.getByRole('button',{name:'Submit for approval'}).click();
  await expect(page.getByRole('status')).toContainText('Payment submitted for approval');expect(submitted).toBe(1);
 });
+
+test('pilot cash planning, ERP preview and statement export stay scoped and require explicit payment review',async({page})=>{
+ const account={id:'acc-test',name:'Operating account',currency:'AED',country:'AE',accountNumber:'10001234',availableBalance:10000,canDebit:true,canApprove:false};
+ const workspace={corporate:{name:'Synthetic Holdings',baseCurrency:'AED'},actor:{id:'maker',name:'Test Maker',role:'MAKER'},accounts:[account],beneficiaries:[{id:'ben-1',name:'Synthetic Supplier',country:'IN',currency:'INR',accountSuffix:'4567'}],payments:[],approvals:[],aiConfigured:false,assistantEnabled:true,paymentEnabled:true};
+ await page.route('**/api/auth/v1/status',route=>route.fulfill({json:{mode:'oidc',authenticated:true}}));
+ await page.route('**/api/pilot/v1/workspace',route=>route.fulfill({json:workspace}));
+ await page.route('**/api/pilot/v1/cash-plan',route=>{
+   expect(route.request().postDataJSON().accountId).toBe('acc-test');
+   return route.fulfill({json:{opening:10000,closing:10050,lowest:10000,firstShortfall:null,currency:'AED',daily:[{date:'2026-12-24',net:50,closing:10050}]}});
+ });
+ await page.route('**/api/pilot/v1/erp-preview',route=>{
+   expect(route.request().postDataJSON().rows[0].beneficiaryId).toBe('ben-1');
+   return route.fulfill({json:[{reference:'INV-001',row:1,status:'READY',accountId:'acc-test',beneficiaryId:'ben-1',beneficiaryName:'Synthetic Supplier',amount:'100.00',currency:'AED',purpose:'Synthetic invoice'}]});
+ });
+ await page.route('**/api/pilot/v1/statement?accountId=acc-test',route=>route.fulfill({json:[{reference:'SAMPLE-001',direction:'CREDIT',amount:'100.00',currency:'AED',createdAt:'2026-12-24T00:00:00Z'}]}));
+ await page.route('**/api/pilot/v1/journal?accountId=acc-test',route=>route.fulfill({json:[{paymentId:'p-test',currency:'AED',transition:'RESERVE',revision:1,createdAt:'2026-12-24T00:00:00Z',legs:[{bucket:'AVAILABLE',side:'DEBIT',minor:'10000'},{bucket:'RESERVED',side:'CREDIT',minor:'10000'}]}]}));
+ let submissions=0;
+ await page.route('**/api/cib/v1/payments',route=>{submissions++;return route.abort();});
+ await page.setViewportSize({width:390,height:844});await page.goto('/');
+ await page.getByRole('button',{name:'Cash planner',exact:true}).click();
+ await page.getByRole('button',{name:'Use sample'}).click();
+ await page.getByRole('button',{name:'Calculate scenario'}).click();
+ await expect(page.getByText('No shortfall in this scenario.')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(392);
+ await page.getByRole('button',{name:'ERP import',exact:true}).click();
+ await page.getByRole('button',{name:'Use sample'}).click();
+ await page.getByRole('button',{name:'Validate rows'}).click();
+ await expect(page.getByRole('status')).toContainText('1 / 1');
+ await page.getByRole('button',{name:'Review payment'}).click();
+ await expect(page.getByLabel('Amount (AED)')).toHaveValue('100.00');
+ await expect(page.getByLabel('Payment purpose')).toHaveValue('Synthetic invoice');
+ expect(submissions).toBe(0);
+ await page.getByRole('button',{name:'Statements',exact:true}).click();
+ await page.getByRole('button',{name:'Load account activity'}).click();
+ await expect(page.getByText('SAMPLE-001')).toBeVisible();
+ await expect(page.getByText('RESERVE',{exact:true})).toBeVisible();
+ const downloadPromise=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export CSV'}).click();
+ expect((await downloadPromise).suggestedFilename()).toBe('cib-statement.csv');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(392);
+ expect(submissions).toBe(0);
+});
+
+test('default demo exposes the real treasury API and ERP draft without an identity provider',async({page})=>{
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:/good to see you/i})).toBeVisible();
+ await page.getByLabel('Select Active Persona').selectOption('usr-maker-1');
+ await expect(page.getByRole('heading',{name:/good to see you, Tariq/i})).toBeVisible();
+ await page.getByRole('button',{name:'Cash planner',exact:true}).click();
+ await page.getByRole('button',{name:'Use sample'}).click();
+ await page.getByRole('button',{name:'Calculate scenario'}).click();
+ await expect(page.getByText('No shortfall in this scenario.')).toBeVisible();
+ await page.getByRole('button',{name:'ERP import',exact:true}).click();
+ await page.getByLabel('Choose a CSV file (optional)').setInputFiles({name:'synthetic-payments.csv',mimeType:'text/csv',buffer:Buffer.from('reference,accountId,beneficiaryId,amount,purpose\nINV-001,acc-ae-ops,ben-gulf-1,100.00,Synthetic invoice')});
+ await page.getByRole('button',{name:'Validate rows'}).click();
+ await expect(page.getByRole('status')).toContainText('1 / 1');
+ await page.getByRole('button',{name:'Review payment'}).click();
+ await expect(page.locator('#pay-amount')).toHaveValue('100.00');
+ await expect(page.locator('#pay-purpose')).toHaveValue('Synthetic invoice');
+ await expect(page.locator('#pay-allowlist')).toHaveValue('ben-gulf-1');
+ await expect(page.locator('#pay-from')).toHaveValue('acc-ae-ops');
+ await page.getByRole('button',{name:'Statements',exact:true}).click();
+ await page.getByRole('button',{name:'Load account activity'}).click();
+ await expect(page.getByRole('heading',{name:'Statement entries'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Export CSV'})).toBeVisible();
+});

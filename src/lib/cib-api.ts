@@ -47,7 +47,7 @@ export function setBffSessionToken(token: string | null): void {
   inMemoryBffToken = token;
 }
 
-function tenantHeaders(corporateId: string, actorId: string, extra: Record<string, string> = {}): HeadersInit {
+export function tenantHeaders(corporateId: string, actorId: string, extra: Record<string, string> = {}): HeadersInit {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-corporate-id': corporateId,

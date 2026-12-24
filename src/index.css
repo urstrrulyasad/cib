@@ -1155,3 +1155,18 @@ textarea:focus-visible {
 @media(max-width:700px){.pilot-header,.pilot-heading,.pilot-user{flex-wrap:wrap}.pilot-grid{grid-template-columns:minmax(0,1fr)}.pilot-main{padding:14px}.pilot-nav button{padding:10px 8px;font-size:13px}.pilot-login-card{padding:24px}.pilot-payment-list li,.pilot-approval{flex-wrap:wrap}.pilot-decisions{justify-content:flex-start}.pilot-header{padding:12px}}
 
 .pilot-ai-draft{padding:12px;background:#e5f6f1;border-radius:8px;margin-bottom:18px}
+
+/* Treasury workbench: original, accessible utility layouts and safe horizontal tables. */
+.pilot-workbench{min-width:0;max-width:100%;display:grid;gap:16px}
+.pilot-workbench h2,.pilot-workbench h3,.pilot-workbench p{margin:0}
+.pilot-workbench .pilot-form{max-width:880px}
+.pilot-workbench textarea{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
+.pilot-action-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pilot-id-guide{padding:12px;border-radius:8px;background:#edf5f3;overflow-wrap:anywhere}
+.pilot-id-guide summary{cursor:pointer;font-weight:600}
+.pilot-table-scroll{max-width:100%;overflow-x:auto}
+.pilot-table-scroll .pilot-table{min-width:450px;margin:0}
+.pilot-table-scroll td{overflow-wrap:anywhere;white-space:normal}
+.pilot-table-scroll td small{display:block}
+.pilot-negative{color:#ad2d23;font-weight:600}
+.pilot-cash-ok{color:#086a51;font-weight:600}

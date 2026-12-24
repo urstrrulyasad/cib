@@ -719,11 +719,13 @@ function expireSingleRequest(request: ApprovalRequest, correlationId: string): v
 export function sweepExpiredApprovals(
   corporateId?: string,
   correlationId: string = crypto.randomUUID(),
+  domain?: ApprovalDomain,
 ): number {
   const nowMs = Date.now();
   let expiredCount = 0;
   for (const req of approvalRequests) {
     if (corporateId && req.corporateId !== corporateId) continue;
+    if (domain && req.domain !== domain) continue;
     if (req.status === 'IN_REVIEW' && new Date(req.expiresAt).getTime() <= nowMs) {
       expireSingleRequest(req, correlationId);
       expiredCount += 1;
