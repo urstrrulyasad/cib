@@ -1,0 +1,45 @@
+# Synthetic developer lab only. The database has no published port.
+name: cib-enterprise-lab
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_DB: cib
+      POSTGRES_USER: cib_lab
+      POSTGRES_PASSWORD: ${CIB_DATABASE_PASSWORD:?Set a unique sandbox database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cib_lab -d cib"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [lab]
+  core:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CIB_MODE: synthetic
+      CIB_DATABASE_URL: jdbc:postgresql://postgres:5432/cib
+      CIB_DATABASE_USER: cib_lab
+      CIB_DATABASE_PASSWORD: ${CIB_DATABASE_PASSWORD:?Set a unique sandbox database password}
+      CIB_OIDC_ISSUER: ${CIB_OIDC_ISSUER:?Set isolated HTTPS issuer}
+      CIB_OIDC_JWKS_URI: ${CIB_OIDC_JWKS_URI:?Set trusted HTTPS JWKS endpoint}
+      CIB_OIDC_AUDIENCE: ${CIB_OIDC_AUDIENCE:?Set core API audience}
+      CIB_OIDC_REQUIRED_ACR: ${CIB_OIDC_REQUIRED_ACR:?Set approved MFA ACR}
+      CIB_SYNTHETIC_CLEARING_ENABLED: "true"
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration
+    ports: ["127.0.0.1:8081:8081"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    stop_grace_period: 25s
+    networks: [lab]
+volumes:
+  pgdata: {}
+networks:
+  lab: {}

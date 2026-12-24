@@ -4,6 +4,10 @@ An independent corporate internet banking **simulation** for Gulf and Asian trea
 
 **Do not use real customer information or credentials, connect this demo to a bank, or expose it publicly.** The selectable demo personas are not authenticated identities; the optional OIDC mode uses externally authenticated synthetic personas. Funds, rates, sanctions indicators, clearing and ledger records are synthetic. Most domain state resets on restart in the default demo; optional pilot mode has synthetic checkpoint storage. This is not a certified banking product.
 
+## Enterprise Java banking core
+
+A separately runnable **Java 21 / Spring Boot 4.1.4 + PostgreSQL 17** synthetic banking core is now available under [enterprise/](enterprise/README.md). It provides a relational payment lifecycle, signed-token identity, account-scoped entitlements, configured one-/two-checker authorization, immutable balanced control postings and a lock-safe synthetic outbox worker. The existing React/Express demo is still the executable portal; it has not been cut over to Java. See [enterprise production roadmap and release gates](docs/ENTERPRISE-PRODUCTION-ROADMAP.md) and [enterprise verification report](docs/ENTERPRISE-VERIFICATION.md).
+
 ## Quick start
 
 Requires Node.js 24 LTS and npm. The root application is the executable demo (React/TypeScript + Express). The Java/Spring service scaffolds under `services/` are independent, not the runtime of this demo.

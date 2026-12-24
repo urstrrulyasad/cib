@@ -1,0 +1,84 @@
+# Staging template only; no public Route. Supply reviewed image digest, separate
+# schema migration, secrets, TLS and restricted network egress before applying.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cib-enterprise-core
+  labels: {app: cib-enterprise-core}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: cib-enterprise-core}
+  template:
+    metadata:
+      labels: {app: cib-enterprise-core}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 35
+      containers:
+        - name: core
+          image: REPLACE_WITH_REVIEWED_IMAGE_DIGEST
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8081}]
+          env:
+            - {name: CIB_MODE, value: synthetic}
+            - {name: CIB_BIND_ADDRESS, value: "0.0.0.0"}
+            - {name: CIB_SYNTHETIC_CLEARING_ENABLED, value: "true"}
+            - {name: SPRING_FLYWAY_ENABLED, value: "false"}
+          envFrom:
+            - secretRef: {name: cib-enterprise-config}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+          volumeMounts: [{name: temp, mountPath: /tmp}]
+      volumes:
+        - name: temp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cib-enterprise-core
+spec:
+  type: ClusterIP
+  selector: {app: cib-enterprise-core}
+  ports: [{name: http, port: 8081, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: cib-enterprise-core}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: cib-enterprise-core}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: cib-enterprise-isolation}
+spec:
+  podSelector: {matchLabels: {app: cib-enterprise-core}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: cib-approved-bff}}
+      ports: [{protocol: TCP, port: 8081}]
+  # Fail closed by default. Supply a reviewed supplementary policy allowing
+  # DNS, exact database destination, HTTPS JWKS endpoint/approved egress proxy.
+  egress: []
