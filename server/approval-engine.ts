@@ -1,3 +1,4 @@
+import { debitTotal,addMoney,subtractMoney } from './money.ts';
 import crypto from 'node:crypto';
 import {
   appendChainedAuditEvent,
@@ -557,7 +558,7 @@ export function submitToApprovalEngine(params: SubmitApprovalParams): ApprovalRe
     correlationId: params.correlationId,
   });
 
-  if (params.aiRiskDossier && params.aiRiskDossier.riskLevel === 'HIGH') {
+  if (params.aiRiskDossier && ['HIGH', 'CRITICAL'].includes(params.aiRiskDossier.riskLevel)) {
     emitCorporateNotification({
       corporateId: params.corporateId,
       targetRole: 'TREASURER',
@@ -583,18 +584,18 @@ function expireSingleRequest(request: ApprovalRequest, correlationId: string): v
   if (request.domain === 'PAYMENT') {
     const payment = payments.find((p) => p.id === request.entityId && p.corporateId === request.corporateId);
     if (payment && payment.status === 'PENDING_APPROVAL') {
-      const totalHold = Math.round((payment.amount + (payment.chargeBearer === 'OUR' ? payment.feeAmount ?? 0 : 0)) * 100) / 100;
+      const totalHold = debitTotal(payment.amount,payment.feeAmount??0,payment.chargeBearer,payment.currency);
       const account = accounts.find((a) => a.id === payment.fromAccountId);
       if (account) {
-        account.holdAmount = Math.max(0, Math.round((account.holdAmount - totalHold) * 100) / 100);
-        account.availableBalance = Math.round((account.availableBalance + totalHold) * 100) / 100;
+        account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalHold,account.currency));
+        account.availableBalance = addMoney(account.availableBalance,totalHold,account.currency);
         account.version += 1;
         account.updatedAt = now;
       }
       if (payment.fromVirtualAccountId) {
         const vam = virtualAccounts.find((v) => v.id === payment.fromVirtualAccountId);
         if (vam) {
-          vam.allocatedBalance = Math.round((vam.allocatedBalance + payment.amount) * 100) / 100;
+          vam.allocatedBalance = addMoney(vam.allocatedBalance,payment.amount,payment.currency);
           vam.version = (vam.version ?? 1) + 1;
         }
       }
@@ -718,11 +719,13 @@ function expireSingleRequest(request: ApprovalRequest, correlationId: string): v
 export function sweepExpiredApprovals(
   corporateId?: string,
   correlationId: string = crypto.randomUUID(),
+  domain?: ApprovalDomain,
 ): number {
   const nowMs = Date.now();
   let expiredCount = 0;
   for (const req of approvalRequests) {
     if (corporateId && req.corporateId !== corporateId) continue;
+    if (domain && req.domain !== domain) continue;
     if (req.status === 'IN_REVIEW' && new Date(req.expiresAt).getTime() <= nowMs) {
       expireSingleRequest(req, correlationId);
       expiredCount += 1;
@@ -1061,7 +1064,7 @@ function executeDomainCallback(
     const payment = payments.find((p) => p.id === request.entityId);
     if (payment) {
       const totalDebit =
-        Math.round((payment.amount + (payment.chargeBearer === 'OUR' ? payment.feeAmount ?? 0 : 0)) * 100) / 100;
+        debitTotal(payment.amount,payment.feeAmount??0,payment.chargeBearer,payment.currency);
       const account = accounts.find((a) => a.id === payment.fromAccountId);
       if (outcome === 'APPROVED') {
         const cbaRef = `CBA-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
@@ -1075,8 +1078,8 @@ function executeDomainCallback(
           ];
         } else {
           if (account) {
-            account.holdAmount = Math.max(0, Math.round((account.holdAmount - totalDebit) * 100) / 100);
-            account.ledgerBalance = Math.round((account.ledgerBalance - totalDebit) * 100) / 100;
+            account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalDebit,account.currency));
+            account.ledgerBalance = subtractMoney(account.ledgerBalance,totalDebit,account.currency);
             account.version += 1;
             account.updatedAt = now;
             ledgerEntries.unshift({
@@ -1112,15 +1115,15 @@ function executeDomainCallback(
         });
       } else {
         if (account) {
-          account.holdAmount = Math.max(0, Math.round((account.holdAmount - totalDebit) * 100) / 100);
-          account.availableBalance = Math.round((account.availableBalance + totalDebit) * 100) / 100;
+          account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalDebit,account.currency));
+          account.availableBalance = addMoney(account.availableBalance,totalDebit,account.currency);
           account.version += 1;
           account.updatedAt = now;
         }
         if (payment.fromVirtualAccountId) {
           const vam = virtualAccounts.find((v) => v.id === payment.fromVirtualAccountId);
           if (vam) {
-            vam.allocatedBalance = Math.round((vam.allocatedBalance + payment.amount) * 100) / 100;
+            vam.allocatedBalance = addMoney(vam.allocatedBalance,payment.amount,payment.currency);
             vam.version = (vam.version ?? 1) + 1;
           }
         }

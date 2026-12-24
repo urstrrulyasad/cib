@@ -14,4 +14,7 @@ reports/
 *.jks
 *.p12
 *.pem
-data/
+data/
+
+playwright-report/
+test-results/

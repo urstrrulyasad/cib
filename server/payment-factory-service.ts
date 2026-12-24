@@ -1,3 +1,4 @@
+import { positiveMoney, roundMoney, addMoney, subtractMoney, debitTotal } from './money.ts';
 import crypto from 'node:crypto';
 import { reservePaymentHoldAtomic } from './account-service.ts';
 import {
@@ -18,6 +19,8 @@ import {
   FX_RATES,
   idempotencyDigests,
   lockedQuotes,
+  ledgerEntries,
+  virtualAccounts,
   MARKETS,
   payments,
   payrollBatches,
@@ -196,6 +199,7 @@ export function stageBeneficiaryStatusChange(params: {
  */
 export function createLockedPaymentQuote(params: {
   corporateId: string;
+  actorId?: string;
   fromAccountId: string;
   toCountry: string;
   type: PaymentOrder['type'];
@@ -213,10 +217,7 @@ export function createLockedPaymentQuote(params: {
     throw new DomainHttpError(400, 'Unknown destination corridor');
   }
 
-  const principalAmount = round2(Number(params.amount));
-  if (!Number.isFinite(principalAmount) || principalAmount <= 0) {
-    throw new DomainHttpError(400, 'Quote amount must be greater than zero');
-  }
+  const principalAmount=positiveMoney(params.amount,account.currency);
 
   const settlementCurrency = market.currency;
   const { targetAmount, rate } = convertCurrency(principalAmount, account.currency, settlementCurrency);
@@ -227,19 +228,21 @@ export function createLockedPaymentQuote(params: {
   const correspondentFeeUsd = !isDomestic && params.chargeBearer === 'OUR' ? 15 : 0;
 
   const usdPerSrc = FX_RATES.find((r) => r.currency === account.currency)?.usdPerUnit ?? 1;
-  const railFee = round2(railFeeUsd / usdPerSrc);
-  const correspondentFee = round2(correspondentFeeUsd / usdPerSrc);
-  const totalFee = round2(railFee + correspondentFee);
+  const railFee = roundMoney(railFeeUsd / usdPerSrc,account.currency);
+  const correspondentFee = roundMoney(correspondentFeeUsd / usdPerSrc,account.currency);
+  const totalFee = addMoney(railFee,correspondentFee,account.currency);
 
-  const totalDebitAmount = params.chargeBearer === 'BEN' ? principalAmount : round2(principalAmount + totalFee);
-  const netPrincipalSrc = params.chargeBearer === 'BEN' ? Math.max(0, round2(principalAmount - totalFee)) : principalAmount;
+  const totalDebitAmount=debitTotal(principalAmount,totalFee,params.chargeBearer,account.currency);
+  const netPrincipalSrc=params.chargeBearer==='BEN'?subtractMoney(principalAmount,totalFee,account.currency):principalAmount;
+  if(netPrincipalSrc<=0)throw new DomainHttpError(400,'Amount must exceed beneficiary-paid fees');
   const beneficiaryReceivesAmount =
     params.chargeBearer === 'BEN'
       ? convertCurrency(netPrincipalSrc, account.currency, settlementCurrency).targetAmount
       : targetAmount;
 
   const quote: PaymentQuote = {
-    quoteId: `qt-${crypto.randomUUID().slice(0, 8)}`,
+    quoteId: `qt-${crypto.randomUUID()}`,
+    actorId:params.actorId,
     corporateId: params.corporateId,
     fromAccountId: account.id,
     toCountry: market.code,
@@ -258,6 +261,8 @@ export function createLockedPaymentQuote(params: {
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   };
 
+  for(const [key,old] of lockedQuotes)if(Date.parse(old.expiresAt)<=Date.now())lockedQuotes.delete(key);
+  if(lockedQuotes.size>=2000)throw new DomainHttpError(429,'Quote store is busy; try again later');
   lockedQuotes.set(`${params.corporateId}:${quote.quoteId}`, quote);
   return quote;
 }
@@ -547,11 +552,12 @@ export function submitBillPayment(params: {
  */
 export function applyPaymentClearingCallback(params: {
   corporateId: string;
-  actor: CorporateMember;
+  actor: Pick<CorporateMember,'id'|'name'>;
   paymentId: string;
   outcome: 'SETTLED' | 'FAILED';
   clearingReference?: string;
   correlationId: string;
+  simulated?: boolean;
 }): PaymentOrder {
   const payment = payments.find(
     (p) => p.id === params.paymentId && p.corporateId === params.corporateId,
@@ -564,15 +570,19 @@ export function applyPaymentClearingCallback(params: {
   }
 
   const now = new Date().toISOString();
-  const totalDebit = round2(payment.amount + (payment.chargeBearer === 'OUR' ? payment.feeAmount ?? 0 : 0));
+  const totalDebit=debitTotal(payment.amount,payment.feeAmount??0,payment.chargeBearer,payment.currency);
   const account = accounts.find((a) => a.id === payment.fromAccountId);
 
+  if (!account||account.corporateId!==payment.corporateId||account.currency!==payment.currency||account.holdAmount<totalDebit)throw new DomainHttpError(409,'Clearing source hold is inconsistent');
   if (params.outcome === 'SETTLED') {
     if (account) {
-      account.holdAmount = Math.max(0, round2(account.holdAmount - totalDebit));
-      account.ledgerBalance = round2(account.ledgerBalance - totalDebit);
+      account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalDebit,account.currency));
+      account.ledgerBalance = subtractMoney(account.ledgerBalance,totalDebit,account.currency);
       account.version += 1;
       account.updatedAt = now;
+      ledgerEntries.unshift({id:crypto.randomUUID(),corporateId:payment.corporateId,accountId:account.id,virtualAccountId:payment.fromVirtualAccountId??null,
+        entryGroupId:payment.id,direction:'DEBIT',amount:totalDebit,currency:payment.currency,balanceAfter:account.ledgerBalance,reference:payment.id.toUpperCase(),
+        description:params.simulated?'Synthetic clearing settlement':'Clearing settlement',createdAt:now});
     }
     payment.status = 'SETTLED';
     payment.cbaDispatchRef = params.clearingReference?.trim() || payment.cbaDispatchRef;
@@ -581,15 +591,19 @@ export function applyPaymentClearingCallback(params: {
       {
         state: 'SETTLED',
         at: now,
-        note: `Core bank clearing confirmation (${payment.cbaDispatchRef ?? 'CBA'})`,
+        note: `${params.simulated?'Sandbox':'Core bank'} clearing confirmation (${payment.cbaDispatchRef ?? 'CBA'})`,
       },
     ];
   } else {
     if (account) {
-      account.holdAmount = Math.max(0, round2(account.holdAmount - totalDebit));
-      account.availableBalance = round2(account.availableBalance + totalDebit);
+      account.holdAmount = Math.max(0,subtractMoney(account.holdAmount,totalDebit,account.currency));
+      account.availableBalance = addMoney(account.availableBalance,totalDebit,account.currency);
       account.version += 1;
       account.updatedAt = now;
+    }
+    if(payment.fromVirtualAccountId){
+      const vam=virtualAccounts.find(v=>v.id===payment.fromVirtualAccountId&&v.corporateId===payment.corporateId);
+      if(vam){vam.allocatedBalance=addMoney(vam.allocatedBalance,payment.amount,payment.currency);vam.version=(vam.version??1)+1;}
     }
     payment.status = 'FAILED';
     payment.stateHistory = [
@@ -597,7 +611,7 @@ export function applyPaymentClearingCallback(params: {
       {
         state: 'FAILED',
         at: now,
-        note: 'Core bank clearing failure; reserved funds returned to available balance',
+        note: 'Clearing failure; reserved funds returned to available balance',
       },
     ];
   }

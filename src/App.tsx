@@ -32,6 +32,8 @@ import { LiquidityFxView } from './components/LiquidityFxView';
 import { PaymentsFactoryView } from './components/PaymentsFactoryView';
 import { SpecsViewerView } from './components/SpecsViewerView';
 import { TradeFinanceView } from './components/TradeFinanceView';
+import { DemoTreasuryWorkbench } from './components/DemoTreasuryWorkbench';
+import type { ErpDraft } from './components/TreasuryWorkbench';
 import { TreasuryHubView } from './components/TreasuryHubView';
 import { apiErrorMessage } from './lib/api-error';
 import {
@@ -65,7 +67,10 @@ export type NavTab =
   | 'ops'
   | 'admin'
   | 'identity'
-  | 'specs';
+  | 'specs'
+  | 'cash-plan'
+  | 'statement'
+  | 'erp-import';
 
 interface NavMenuItem {
   id: NavTab;
@@ -81,7 +86,7 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
     items: [
       {
         id: 'treasury',
-        label: 'Treasury Overview',
+        label: 'Home',
         keywords: 'home cash overview dashboard kpi balances',
         icon: LayoutDashboard,
       },
@@ -92,21 +97,27 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
     items: [
       {
         id: 'accounts',
-        label: 'Accounts & VAM',
+        label: 'Accounts',
         keywords: 'accounts virtual iban balances statements receivables ledger',
         icon: Landmark,
         featureKey: 'MENU_ACCOUNTS_VAM',
       },
       {
         id: 'payments',
-        label: 'Payments & Transfers',
+        label: 'Payments',
         keywords: 'wire transfers payroll wps bills sadad beneficiaries',
         icon: ArrowRightLeft,
         featureKey: 'MENU_PAYMENTS',
       },
       {
+        id:'erp-import',label:'ERP import',keywords:'erp import csv payment review',icon:FileText,featureKey:'MENU_PAYMENTS',
+      },
+      {
+        id:'statement',label:'Statements',keywords:'statement export csv ledger',icon:BookOpen,featureKey:'MENU_ACCOUNTS_VAM',
+      },
+      {
         id: 'approvals',
-        label: 'Approval Inbox',
+        label: 'Approvals',
         keywords: 'approvals maker checker quorum authorization workflow',
         icon: CheckSquare,
         featureKey: 'MENU_APPROVALS',
@@ -117,8 +128,11 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
     group: 'Treasury & Trade',
     items: [
       {
+        id:'cash-plan',label:'Cash planner',keywords:'cash scenario 30 days forecast shortfall',icon:Coins,featureKey:'MENU_ACCOUNTS_VAM',
+      },
+      {
         id: 'liquidity',
-        label: 'Liquidity & FX',
+        label: 'Cash & FX',
         keywords: 'sweeps zba notional pooling fx spot forward intercompany',
         icon: Coins,
         featureKey: 'MENU_LIQUIDITY_FX',
@@ -137,14 +151,14 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
     items: [
       {
         id: 'ai',
-        label: 'AI Treasury Studio',
-        keywords: 'ai parser risk screening forecasting anomalies gemini',
+        label: 'Banking assistant',
+        keywords: 'ai parser risk screening liquidity local model ollama',
         icon: Activity,
         featureKey: 'MENU_AI_STUDIO',
       },
       {
         id: 'ops',
-        label: 'Reports, Audit & Alerts',
+        label: 'Reports & alerts',
         keywords: 'audit hash chain compliance csv cba iso20022 outbox alerts',
         icon: ShieldCheck,
         featureKey: 'MENU_OPS_AUDIT_REPORTS',
@@ -156,20 +170,20 @@ const NAV_GROUPS: Array<{ group: string; items: NavMenuItem[] }> = [
     items: [
       {
         id: 'admin',
-        label: 'Admin & Module Flags',
+        label: 'Company settings',
         keywords: 'corporate admin modules flags features users rbac policies departments',
         icon: SlidersHorizontal,
       },
       {
         id: 'identity',
-        label: 'Security & MFA',
+        label: 'Security',
         keywords: 'oidc mfa totp passkey sessions step-up security',
         icon: KeyRound,
         featureKey: 'MENU_IDENTITY_MFA',
       },
       {
         id: 'specs',
-        label: 'Architecture Docs',
+        label: 'Documentation',
         keywords: 'architecture specs documentation microservices',
         icon: BookOpen,
         featureKey: 'MENU_ARCHITECTURE_SPECS',
@@ -208,6 +222,7 @@ export function App() {
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [pendingErpDraft,setPendingErpDraft]=useState<ErpDraft|null>(null);
   const [pendingParsedDraft, setPendingParsedDraft] = useState<ParsedPaymentDraft | null>(null);
   const [liveAlerts, setLiveAlerts] = useState<NotificationAlert[]>([]);
   const [unreadAlertsCount, setUnreadAlertsCount] = useState<number>(0);
@@ -316,7 +331,7 @@ export function App() {
       setActiveTab('treasury');
       setBanner({
         kind: 'success',
-        text: `"${meta?.label ?? activeTab}" is disabled for ${workspace.corporate.name}. Redirected to Treasury Overview.`,
+        text: `"${meta?.label ?? activeTab}" is disabled for ${workspace.corporate.name}. Redirected to Home.`,
       });
     }
   }, [activeTab, isNavTabEnabled, workspace]);
@@ -325,6 +340,9 @@ export function App() {
     if (!bootstrap) return;
     const defaultActor =
       bootstrap.members.find((m) => m.corporateId === nextCorpId)?.id ?? '';
+    setWorkspace(null);
+    setCopilotOpen(false);
+    setPendingParsedDraft(null);setPendingErpDraft(null);
     setCorporateId(nextCorpId);
     setActorId(defaultActor);
     setBanner(null);
@@ -340,6 +358,9 @@ export function App() {
   }
 
   async function handleActorChange(nextActorId: string) {
+    setWorkspace(null);
+    setCopilotOpen(false);
+    setPendingParsedDraft(null);setPendingErpDraft(null);
     setActorId(nextActorId);
     setBanner(null);
     try {
@@ -449,7 +470,7 @@ export function App() {
             <div className="rail-wordmark-mini" title="CIB Nexus">
               CN
             </div>
-            <div className="rail-subtitle">Institutional Treasury Portal</div>
+            <div className="rail-subtitle">Corporate banking</div>
           </div>
           <button
             type="button"
@@ -464,9 +485,9 @@ export function App() {
         {/* Workspace Context Switcher (Top of Sidebar for Immediate Clarity) */}
         <div className="rail-context">
           <label className="rail-select-label">
-            <span>Corporate Entity</span>
+            <span>Demo company</span>
             <select
-              aria-label="Select Corporate Entity"
+              aria-label="Select Demo company"
               className="rail-select"
               value={corporateId}
               onChange={(e) => void handleCorporateChange(e.target.value)}
@@ -480,7 +501,7 @@ export function App() {
           </label>
 
           <label className="rail-select-label">
-            <span>Acting As</span>
+            <span>Demo role</span>
             <select
               aria-label="Select Active Persona"
               className="rail-select"
@@ -657,7 +678,7 @@ export function App() {
           </div>
         </header>
 
-        <main className="viewport">
+        <main className="viewport"><div className="demo-notice" role="note">Demo workspace • Synthetic data • No real funds or bank connectivity. Persona switching is for testing only.</div>
           {banner && (
             <div
               className={`banner ${banner.kind === 'error' ? 'banner-error' : 'banner-success'}`}
@@ -702,12 +723,15 @@ export function App() {
                 />
               )}
 
+              {(activeTab==='cash-plan'||activeTab==='statement'||activeTab==='erp-import')&&<DemoTreasuryWorkbench key={corporateId+':'+actorId+':'+activeTab} corporateId={corporateId} actorId={actorId} mode={activeTab==='cash-plan'?'cash':activeTab==='statement'?'statement':'erp'} onDraft={draft=>{setPendingParsedDraft(null);setPendingErpDraft(draft);navigateSafely('payments');}}/>}
               {activeTab === 'payments' && (
                 <PaymentsFactoryView
                   workspace={workspace}
                   markets={bootstrap.markets}
                   aiConfigured={bootstrap.aiConfigured}
                   externalDraft={pendingParsedDraft}
+                  externalErpDraft={pendingErpDraft}
+                  onClearErpDraft={()=>setPendingErpDraft(null)}
                   onClearExternalDraft={() => setPendingParsedDraft(null)}
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
@@ -902,6 +926,7 @@ export function App() {
 
       {workspace && bootstrap && copilotEnabled && (
         <CopilotDrawer
+          key={workspace.corporate.id + ":" + workspace.actor.id}
           open={copilotOpen}
           onClose={() => setCopilotOpen(false)}
           corporate={workspace.corporate}

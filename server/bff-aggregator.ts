@@ -39,6 +39,8 @@ const SESSION_TTL_MS = 60 * 60 * 1000;
 
 export interface OpaqueBffSession {
   sessionId: string;
+  method: 'demo' | 'oidc';
+  authTimeMs: number;
   corporateId: string;
   actorId: string;
   role: CorporateMember['role'];
@@ -56,6 +58,9 @@ function signSessionId(sessionId: string): string {
 export function issueBffSession(
   corporateId: string,
   actorId: string,
+  method: 'demo' | 'oidc' = 'demo',
+  tokenExpiresAtMs = Infinity,
+  authTimeMs = Date.now(),
 ): {
   sessionToken: string;
   corporateId: string;
@@ -73,11 +78,16 @@ export function issueBffSession(
 
   const sessionId = crypto.randomUUID();
   const now = Date.now();
-  const expiresAtMs = now + SESSION_TTL_MS;
+  const expiresAtMs = Math.min(now + (method === 'oidc' ? 15 * 60 * 1000 : SESSION_TTL_MS), tokenExpiresAtMs);
+  if (expiresAtMs <= now) return null;
+  for (const [id, session] of sessionStore) if (session.expiresAtMs <= now) sessionStore.delete(id);
+  if (sessionStore.size >= 2000) return null;
   const expiresAt = new Date(expiresAtMs).toISOString();
 
   sessionStore.set(sessionId, {
     sessionId,
+    method,
+    authTimeMs,
     corporateId: corporate.id,
     actorId: actor.id,
     role: actor.role,
@@ -101,7 +111,8 @@ export function issueBffSession(
   };
 }
 
-export function verifyBffSession(rawToken: string): OpaqueBffSession | null {
+export function verifyBffSession(rawToken: string, method: 'demo' | 'oidc' = 'demo'): OpaqueBffSession | null {
+  if (rawToken.length > 128) return null;
   const dotIdx = rawToken.indexOf('.');
   if (dotIdx <= 0) return null;
   const sessionId = rawToken.slice(0, dotIdx);
@@ -115,7 +126,7 @@ export function verifyBffSession(rawToken: string): OpaqueBffSession | null {
   }
 
   const session = sessionStore.get(sessionId);
-  if (!session) return null;
+  if (!session || session.method !== method) return null;
   if (Date.now() > session.expiresAtMs) {
     sessionStore.delete(sessionId);
     return null;
@@ -124,10 +135,8 @@ export function verifyBffSession(rawToken: string): OpaqueBffSession | null {
 }
 
 export function revokeBffSession(rawToken: string): void {
-  const dotIdx = rawToken.indexOf('.');
-  if (dotIdx > 0) {
-    sessionStore.delete(rawToken.slice(0, dotIdx));
-  }
+  const session = verifyBffSession(rawToken, 'demo') ?? verifyBffSession(rawToken, 'oidc');
+  if (session) sessionStore.delete(session.sessionId);
 }
 
 export function revokeBffSessionsForActor(actorId: string): number {

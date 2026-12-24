@@ -263,12 +263,12 @@ export function TradeFinanceView({ workspace, onRefresh, onNotify }: TradeFinanc
     }
   }
 
-  async function handleRunUcpVaultCheck(useGemini: boolean) {
+  async function handleRunUcpVaultCheck(useAdvisoryReview: boolean) {
     const inst = tradeInstruments.find((t) => t.id === vaultInstrumentId);
     if (!inst) return;
     setRunningVaultCheck(true);
     try {
-      if (useGemini) {
+      if (useAdvisoryReview) {
         const res = await screenTradeWithAi(corporate.id, actor.id, {
           instrumentId: inst.id,
           instrumentType: inst.instrumentType,
@@ -280,7 +280,7 @@ export function TradeFinanceView({ workspace, onRefresh, onNotify }: TradeFinanc
           expiryDate: inst.expiryDate,
           goodsOrContractSummary: inst.goodsOrContractSummary,
         });
-        onNotify('success', `AI UCP 600 review on ${inst.referenceCode}: ${res.status}.`);
+        onNotify('success', `Demo document review on ${inst.referenceCode}: ${res.status}.`);
       } else {
         const res = await runTradeUcpCheckApi(corporate.id, actor.id, inst.id);
         await onRefresh();
@@ -809,7 +809,7 @@ export function TradeFinanceView({ workspace, onRefresh, onNotify }: TradeFinanc
                     disabled={runningVaultCheck}
                     onClick={() => handleRunUcpVaultCheck(true)}
                   >
-                    AI Screen Docs
+                    Review document checklist
                   </button>
                 </div>
               )}

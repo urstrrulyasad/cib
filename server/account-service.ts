@@ -1,3 +1,4 @@
+import { roundMoney,addMoney,subtractMoney } from './money.ts';
 import crypto from 'node:crypto';
 import {
   computeCanonicalDomainHash,
@@ -362,8 +363,8 @@ export function reservePaymentHoldAtomic(params: {
     }
   }
 
-  const feeAmount = Math.max(0, round2(Number(params.feeAmount) || 0));
-  const totalMasterHold = round2(params.amount + feeAmount);
+  const feeAmount = Math.max(0,roundMoney(Number(params.feeAmount)||0,account.currency));
+  const totalMasterHold=addMoney(params.amount,feeAmount,account.currency);
 
   if (account.availableBalance < totalMasterHold) {
     throw new DomainHttpError(
@@ -373,13 +374,13 @@ export function reservePaymentHoldAtomic(params: {
   }
 
   const now = new Date().toISOString();
-  account.availableBalance = round2(account.availableBalance - totalMasterHold);
-  account.holdAmount = round2(account.holdAmount + totalMasterHold);
+  account.availableBalance=subtractMoney(account.availableBalance,totalMasterHold,account.currency);
+  account.holdAmount=addMoney(account.holdAmount,totalMasterHold,account.currency);
   account.version += 1;
   account.updatedAt = now;
 
   if (sourceVam) {
-    sourceVam.allocatedBalance = round2(sourceVam.allocatedBalance - params.amount);
+    sourceVam.allocatedBalance=subtractMoney(sourceVam.allocatedBalance,params.amount,account.currency);
     sourceVam.version = (sourceVam.version ?? 1) + 1;
   }
 

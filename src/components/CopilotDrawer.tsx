@@ -23,8 +23,8 @@ interface ChatMessage {
 const STARTER_PROMPTS = [
   'What is our consolidated USD liquidity across entitled accounts?',
   'Summarize pending maker-checker approvals over $50k and any AI risk flags.',
-  'Review our active trade credit facility, LC/BG positions, and FX exposure.',
-  'Draft a non-executing treasury sweep proposal to concentrate idle AED/USD balances.',
+  'How many trade finance instruments do we have?',
+  'What is our current available liquidity?',
 ];
 
 export function CopilotDrawer({
@@ -105,7 +105,7 @@ export function CopilotDrawer({
       className="drawer-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Conversational Treasury Copilot"
+      aria-label="Banking assistant"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -113,9 +113,9 @@ export function CopilotDrawer({
       <div className="drawer-panel">
         <div className="drawer-header">
           <div>
-            <h2 className="surface-title">Treasury &amp; Cashflow Copilot</h2>
+            <h2 className="surface-title">Banking assistant</h2>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              {corporate.name} · {actor.name} ({actor.role}) · SSE Stream
+              {corporate.name} · {actor.name} ({actor.role}) · Demo
             </div>
           </div>
           <button
@@ -132,8 +132,7 @@ export function CopilotDrawer({
         <div className="drawer-messages">
           {!aiConfigured && (
             <div className="banner banner-error">
-              GEMINI_API_KEY is not configured in the server environment. Add it in Settings &gt;
-              Secrets to activate live Gemini streaming tool-calling responses.
+              Local model is not enabled. Rules-based account summaries remain available. No data is sent to a cloud AI provider.
             </div>
           )}
 
@@ -142,8 +141,7 @@ export function CopilotDrawer({
           {messages.length === 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                Ask real-time questions grounded via server-side treasury tools (entitled accounts,
-                pending approvals, FX rates, liquidity structures, and trade positions):
+                Ask about your demo balances, pending approvals, payments or cash. Answers use only permitted workspace records. Never enter real banking data.
               </p>
               {STARTER_PROMPTS.map((prompt) => (
                 <button
@@ -170,7 +168,7 @@ export function CopilotDrawer({
               key={idx}
               className={`msg-bubble ${msg.role === 'user' ? 'msg-user' : 'msg-model'}`}
             >
-              {msg.text || (sending && idx === messages.length - 1 ? 'Streaming grounded response...' : '')}
+              {msg.text || (sending && idx === messages.length - 1 ? 'Checking workspace records...' : '')}
               {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                 <div
                   style={{
@@ -241,13 +239,14 @@ export function CopilotDrawer({
         >
           <input
             type="text"
-            placeholder="Ask about balances, FX sweeps, or approvals..."
+            placeholder="Ask about balances, payments or approvals…"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             disabled={sending}
+            maxLength={2000}
           />
           <button type="submit" className="btn btn-primary" disabled={sending || !input.trim()}>
-            {sending ? 'Streaming...' : 'Send'}
+            {sending ? 'Checking...' : 'Send'}
           </button>
         </form>
       </div>

@@ -64,8 +64,8 @@ function sanitizeRouteTemplate(rawPath: string): string {
 }
 
 export function resolvePayloadLimitForPath(path: string): number {
-  if (path.startsWith('/cib/v1/ai/parse-payment')) {
-    return GATEWAY_PAYLOAD_CAPS.AI_INVOICE_MULTIPART_BYTES;
+  if (path.startsWith('/cib/v1/ai/parse-payment') || ['/pilot/v1/reconcile','/pilot/v1/cash-plan','/pilot/v1/erp-preview'].includes(path)) {
+    return GATEWAY_PAYLOAD_CAPS.BULK_OR_COPILOT_BYTES;
   }
   if (
     path.startsWith('/cib/v1/ai/') ||

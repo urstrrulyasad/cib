@@ -1086,3 +1086,87 @@ textarea:focus-visible {
     transition: none !important;
   }
 }
+
+/* Original, task-first corporate banking workspace */
+:root {
+  --bg-canvas: #f5f7f8; --navy-rail: #132d32; --navy-rail-elevated:#1b3d41;
+  --navy-rail-hover:#24484a; --navy-rail-active:#2a625a;
+  --cobalt-primary:#08786e; --cobalt-hover:#075e57; --cobalt-tint:#e5f6f1;
+  --border-hairline:#dfe7e5; --text-primary:#172c30; --text-secondary:#52676b;
+}
+.bank-home{display:grid;gap:24px;max-width:1440px;margin:0 auto}
+.bank-home h2{font-size:18px;line-height:1.3}
+.bank-welcome{display:flex;justify-content:space-between;gap:20px;align-items:flex-end}
+.bank-welcome h1{font-size:clamp(26px,3vw,38px);line-height:1.2;letter-spacing:-.035em}
+.bank-welcome p{margin:7px 0 0;color:var(--text-secondary)}
+.bank-welcome .bank-eyebrow{font-size:11px;font-weight:700;letter-spacing:.09em;color:#216d65;margin:0 0 8px}
+.bank-main-action{white-space:nowrap}
+.bank-summary{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:16px}
+.bank-cash-card,.bank-stat-card{border-radius:14px;padding:22px;min-width:0}
+.bank-cash-card{background:linear-gradient(140deg,#103b3b,#12685d);color:#fff;box-shadow:0 7px 18px #123b3b14}
+.bank-card-title{display:flex;align-items:center;gap:9px;font-weight:650;font-size:14px}
+.bank-cash-value{display:block;font-size:clamp(23px,2.6vw,37px);font-variant-numeric:tabular-nums;line-height:1.25;margin:16px 0 0;overflow-wrap:anywhere}
+.bank-cash-card p{font-size:12px;color:#d1ebe5;margin:5px 0 18px}
+.bank-cash-detail{border-top:1px solid #ffffff35;padding-top:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
+.bank-cash-note{display:block;font-size:11px;color:#d1ebe5;margin-top:12px}
+.bank-stat-card{background:white;border:1px solid var(--border-hairline);display:flex;flex-direction:column;align-items:flex-start}
+.bank-stat-card strong{display:block;margin:17px 0 0;font-size:32px;line-height:1.3}
+.bank-stat-card p{margin:2px 0 14px;color:var(--text-secondary);font-size:13px}
+.bank-link{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;color:#076b60;font-weight:650;cursor:pointer;padding:4px 0;text-align:left;margin-top:auto}
+.bank-actions h2{margin:0 0 12px}.bank-action-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.bank-action-grid button{min-width:0;display:flex;align-items:center;gap:12px;border:1px solid var(--border-hairline);border-radius:12px;background:#fff;color:#145b55;padding:16px 12px;cursor:pointer;text-align:left;font:inherit}
+.bank-action-grid button:hover{background:#eaf7f2;border-color:#96c8be}.bank-action-grid button>span{flex:1;min-width:0}
+.bank-action-grid b,.bank-action-grid small{display:block}.bank-action-grid b{color:var(--text-primary);font-size:13px}.bank-action-grid small{color:var(--text-secondary);font-size:12px}
+.bank-action-grid svg{flex-shrink:0}.bank-assistant-card{display:flex;align-items:center;gap:16px;background:#e8f5ef;border:1px solid #c5e6d9;border-radius:14px;padding:20px}
+.bank-assistant-icon{background:white;color:#08786e;border-radius:12px;width:52px;height:52px;display:grid;place-items:center;flex-shrink:0}
+.bank-assistant-card>div:nth-child(2){flex:1;min-width:0}.bank-assistant-card p{color:#365e58;margin:4px 0 0;font-size:13px}
+.bank-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.bank-detail{min-width:0;border-radius:14px;margin:0}
+.bank-balance-list,.bank-payment-list{list-style:none;margin:0;padding:0}
+.bank-balance-list li,.bank-payment-list li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid var(--border-hairline)}
+.bank-balance-list li:last-child,.bank-payment-list li:last-child{border-bottom:0}
+.bank-balance-list li>div,.bank-payment-list li>span:last-child{text-align:right}
+.bank-balance-list small,.bank-payment-list small{display:block;font-size:12px;color:var(--text-secondary);margin-top:2px}
+.bank-payment-list b,.bank-balance-list strong{overflow-wrap:anywhere}
+.bank-ccy{font-weight:700;letter-spacing:.02em;background:var(--bg-subtle);padding:8px 10px;border-radius:8px}
+.bank-home button:focus-visible,.rail-item:focus-visible,.btn:focus-visible{outline:3px solid #d3ad52;outline-offset:3px}
+.demo-notice{background:#fffae9;border:1px solid #eccd80;color:#674a09;border-radius:8px;padding:8px 13px;margin-bottom:16px;font-size:12px;font-weight:600}
+@media(max-width:1100px){.bank-action-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.bank-summary{grid-template-columns:1fr 1fr}.bank-cash-card{grid-column:1/-1}}
+@media(max-width:650px){.bank-home{gap:18px}.bank-welcome{align-items:flex-start;flex-direction:column}.bank-summary,.bank-detail-grid,.bank-action-grid{grid-template-columns:minmax(0,1fr)}.bank-assistant-card{flex-wrap:wrap;align-items:flex-start}.bank-assistant-card>div:nth-child(2){flex:1}.bank-assistant-card>.btn{width:100%}.bank-main-action{width:100%}.bank-cash-card,.bank-stat-card{padding:18px}}
+
+.bank-payment-list li>span:first-child{min-width:0;flex:1}
+.bank-payment-list li>span:last-child{flex-shrink:0}
+.bank-payment-list li>span:last-child>b{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:400px){.bank-payment-list li{gap:8px}.bank-payment-list li>span:last-child>b{font-size:12px}}
+
+/* Authenticated synthetic pilot */
+.pilot-login{min-height:100dvh;display:grid;place-items:center;background:linear-gradient(145deg,#123e41,#0b5f59);padding:24px;color:#193436;position:relative}
+.pilot-login-card{width:min(100%,460px);background:#fff;border-radius:18px;padding:36px;box-shadow:0 18px 64px #001b2440;display:grid;gap:18px}
+.pilot-brand{display:flex;align-items:center;gap:10px;font-size:16px;letter-spacing:.06em;font-weight:800;color:#08786e}
+.pilot-login-card h1,.pilot-heading h1{font-size:clamp(26px,4vw,36px);line-height:1.15;margin:0}
+.pilot-login-card p,.pilot-heading p{margin:0;color:#52676b}.pilot-login-caption{font-size:12px}.pilot-lang{position:absolute;inset-block-start:20px;inset-inline-end:20px}.pilot-signin{text-decoration:none;min-height:46px;justify-content:center}
+.pilot-shell{min-height:100dvh;background:var(--bg-canvas)}.pilot-header{padding:16px max(18px,calc((100vw - 1280px)/2));display:flex;justify-content:space-between;gap:14px;align-items:center;background:white;border-bottom:1px solid var(--border-hairline)}
+.pilot-user,.pilot-heading,.pilot-decisions{display:flex;align-items:center;justify-content:space-between;gap:12px}.pilot-user span{color:var(--text-secondary);font-size:13px}
+.pilot-main{max-width:1280px;margin:auto;padding:22px;display:grid;gap:20px}.pilot-main .demo-notice{margin:0}.pilot-main h2{margin:0 0 12px;font-size:20px}
+.pilot-nav{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border-hairline)}.pilot-nav button{display:flex;align-items:center;gap:8px;padding:12px 16px;border:0;background:transparent;color:var(--text-secondary);font:inherit;font-weight:650;cursor:pointer;border-bottom:3px solid transparent}.pilot-nav button.selected{color:#08786e;border-bottom-color:#08786e}
+.pilot-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:14px}.pilot-account{background:white;border:1px solid var(--border-hairline);padding:20px;border-radius:12px;display:grid;gap:12px}.pilot-account strong{font-size:clamp(18px,2vw,25px);color:#0c6960;font-variant-numeric:tabular-nums}.pilot-account small,.pilot-payment-list small,.pilot-approval small{color:var(--text-secondary)}
+.pilot-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}.pilot-count{font-size:36px;font-weight:700;color:#08786e;margin:8px 0 20px}.pilot-payment-list{list-style:none;margin:0;padding:0}.pilot-payment-list li,.pilot-approval{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--border-hairline)}.pilot-payment-list small{display:block;margin-top:4px}.pilot-payment-list li>b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pilot-form{display:grid;gap:14px;max-width:640px}.pilot-form label{display:grid;gap:6px;font-weight:600}.pilot-form select,.pilot-form input,.pilot-form textarea{min-width:0;width:100%;padding:10px;border:1px solid #b6c8ca;border-radius:7px;background:white;color:var(--text-primary);font:inherit}.pilot-review{background:#e5f6f1;padding:16px;border-radius:10px;display:grid;gap:10px}.pilot-review dl{display:grid;grid-template-columns:1fr auto;gap:9px;margin:0}.pilot-review dd{margin:0;text-align:end;direction:ltr}.pilot-error{background:#fff0f0;border:1px solid #efb4b4;border-radius:8px;padding:12px;color:#922525}.pilot-answer{white-space:pre-wrap;margin-top:18px;background:#e5f6f1;padding:16px;border-radius:10px}
+.pilot-table{margin-top:18px;width:100%;border-collapse:collapse}.pilot-table td,.pilot-table th{text-align:start;border-bottom:1px solid var(--border-hairline);padding:10px}.pilot-shell a:focus-visible,.pilot-shell button:focus-visible,.pilot-shell input:focus-visible,.pilot-shell select:focus-visible,.pilot-shell textarea:focus-visible{outline:3px solid #ceaa53;outline-offset:2px}
+@media(max-width:700px){.pilot-header,.pilot-heading,.pilot-user{flex-wrap:wrap}.pilot-grid{grid-template-columns:minmax(0,1fr)}.pilot-main{padding:14px}.pilot-nav button{padding:10px 8px;font-size:13px}.pilot-login-card{padding:24px}.pilot-payment-list li,.pilot-approval{flex-wrap:wrap}.pilot-decisions{justify-content:flex-start}.pilot-header{padding:12px}}
+
+.pilot-ai-draft{padding:12px;background:#e5f6f1;border-radius:8px;margin-bottom:18px}
+
+/* Treasury workbench: original, accessible utility layouts and safe horizontal tables. */
+.pilot-workbench{min-width:0;max-width:100%;display:grid;gap:16px}
+.pilot-workbench h2,.pilot-workbench h3,.pilot-workbench p{margin:0}
+.pilot-workbench .pilot-form{max-width:880px}
+.pilot-workbench textarea{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
+.pilot-action-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pilot-id-guide{padding:12px;border-radius:8px;background:#edf5f3;overflow-wrap:anywhere}
+.pilot-id-guide summary{cursor:pointer;font-weight:600}
+.pilot-table-scroll{max-width:100%;overflow-x:auto}
+.pilot-table-scroll .pilot-table{min-width:450px;margin:0}
+.pilot-table-scroll td{overflow-wrap:anywhere;white-space:normal}
+.pilot-table-scroll td small{display:block}
+.pilot-negative{color:#ad2d23;font-weight:600}
+.pilot-cash-ok{color:#086a51;font-weight:600}

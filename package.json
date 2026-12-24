@@ -4,20 +4,25 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node --env-file-if-exists=.env server.ts",
     "build": "vite build",
-    "start": "node server.ts",
-    "lint": "tsc --noEmit"
+    "start": "node --env-file-if-exists=.env server.ts",
+    "lint": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:llm": "node --env-file-if-exists=.env scripts/evaluate-local-model.ts"
   },
   "dependencies": {
-    "@google/genai": "^3.6.1",
     "express": "^4.21.2",
+    "jose": "^6.3.1",
     "lucide-react": "^1.83.0",
+    "openid-client": "^6.9.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/express": "^5.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -25,5 +30,8 @@
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

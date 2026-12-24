@@ -166,7 +166,7 @@ export function AiIntelligenceView({
   async function handleParseSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!nlText.trim() && !invoiceBase64) {
-      onNotify('error', 'Enter a payment email/note or upload an invoice PDF/image.');
+      onNotify('error', 'Enter a payment email or note.');
       return;
     }
     setParsing(true);
@@ -218,7 +218,7 @@ export function AiIntelligenceView({
     try {
       const res = await predictLiquidityWithAi(corporate.id, actor.id);
       setForecast(res);
-      onNotify('success', `Generated 30-day cashflow forecast with ${res.proposals.length} sweep proposals.`);
+      onNotify('success', `Current available cash calculated. No forecast generated.`);
     } catch (err) {
       onNotify('error', apiErrorMessage(err, 'Predictive liquidity analysis failed.'));
     } finally {
@@ -253,9 +253,7 @@ export function AiIntelligenceView({
       {!aiConfigured && (
         <div className="banner banner-error" role="status">
           <span>
-            GEMINI_API_KEY is not configured in the server environment. Add a server-side key in
-            Settings &gt; Secrets to enable live Gemini 4 AI execution. Upstream AI unavailability is
-            surfaced transparently without simulated outputs.
+            Local model is not enabled. Rules-based review and account summaries remain available; text extraction requires a locally installed model.
           </span>
         </div>
       )}
@@ -264,13 +262,13 @@ export function AiIntelligenceView({
       <section className="kpi-grid" aria-label="AI Intelligence Platform Metrics">
         <div className="kpi-cell">
           <div className="kpi-label">Engine 01 · Treasury Copilot</div>
-          <div className="kpi-value">7 Tools</div>
-          <div className="kpi-meta">Tenant-scoped SSE · Read &amp; Draft Only</div>
+          <div className="kpi-value">Read only</div>
+          <div className="kpi-meta">Read-only account-scoped summaries</div>
         </div>
         <div className="kpi-cell">
-          <div className="kpi-label">Engine 02 · Multimodal Parser</div>
-          <div className="kpi-value">{parsedDraft ? parsedDraft.confidence : 'Ready'}</div>
-          <div className="kpi-meta">Text, Email &amp; PDF/Image Extraction</div>
+          <div className="kpi-label">Payment text extraction</div>
+          <div className="kpi-value">{parsedDraft ? parsedDraft.confidence : aiConfigured ? 'Configured' : 'Disabled'}</div>
+          <div className="kpi-meta">Synthetic text extraction</div>
         </div>
         <div className="kpi-cell">
           <div className="kpi-label">Engine 03 · Risk &amp; Sanctions</div>
@@ -280,12 +278,12 @@ export function AiIntelligenceView({
         <div className="kpi-cell">
           <div className="kpi-label">Engine 04 · Predictive Sweeps</div>
           <div className="kpi-value">
-            {forecast ? formatCompactUsd(forecast.idleCashIdentifiedUsd) : '30-Day'}
+            {forecast ? formatCompactUsd(forecast.net30dProjectionUsd) : 'Cash'}
           </div>
           <div className="kpi-meta">
             {forecast
-              ? `Net Forecast ${formatCompactUsd(forecast.net30dProjectionUsd)}`
-              : 'Idle Cash & FX Sweep Forecaster'}
+              ? `Available cash ${formatCompactUsd(forecast.net30dProjectionUsd)}`
+              : 'Current cash snapshot'}
           </div>
         </div>
       </section>
@@ -476,7 +474,7 @@ export function AiIntelligenceView({
                 'What is our consolidated USD liquidity across all entitled accounts?',
                 'Summarize pending approvals over $50,000 USD and highlight any high-risk alerts.',
                 'Review our Trade Finance credit facility utilization and open LC/BG margin holds.',
-                'Draft a non-executing treasury sweep proposal to concentrate idle AED/USD balances.',
+                'Summarize available liquidity.',
               ].map((sample) => (
                 <button
                   key={sample}
@@ -506,9 +504,9 @@ export function AiIntelligenceView({
           <div className="surface">
             <div className="surface-header">
               <div>
-                <h2 className="surface-title">Natural-Language &amp; Multimodal Invoice Parser</h2>
+                <h2 className="surface-title">Extract a payment draft from text</h2>
                 <p className="surface-sub">
-                  Extract remittance emails or uploaded PDF/PNG invoices via Gemini structured
+                  Extract synthetic remittance text via local model structured
                   schema before Maker review
                 </p>
               </div>
@@ -525,11 +523,12 @@ export function AiIntelligenceView({
                 />
               </div>
               <div className="form-field full">
-                <label htmlFor="ai-inv-file">Upload Commercial Invoice (PDF, PNG, JPEG · Max 4 MB)</label>
+                <label htmlFor="ai-inv-file">Document upload unavailable in text-model mode</label>
                 <input
                   id="ai-inv-file"
                   type="file"
-                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                  disabled
+                      accept="application/pdf,image/png,image/jpeg,image/webp"
                   onChange={handleInvoiceUpload}
                 />
                 {invoiceFileName && (
@@ -539,7 +538,7 @@ export function AiIntelligenceView({
                 )}
               </div>
               <div className="form-field full">
-                <button type="submit" className="btn btn-primary" disabled={parsing}>
+                <button type="submit" className="btn btn-primary" disabled={parsing || !aiConfigured}>
                   {parsing ? 'Extracting Structured Fields...' : 'Extract Structured Draft'}
                 </button>
               </div>
@@ -558,7 +557,7 @@ export function AiIntelligenceView({
 
             {!parsedDraft ? (
               <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
-                No invoice or remittance instruction parsed yet. Submit text or a file on the left to
+                No invoice or remittance instruction parsed yet. Submit text on the left to
                 inspect structured output.
               </p>
             ) : (
@@ -634,7 +633,7 @@ export function AiIntelligenceView({
               <div>
                 <h2 className="surface-title">Pre-Queue Fraud, Anomaly &amp; Sanctions Screener</h2>
                 <p className="surface-sub">
-                  Calibrates corridor baselines, allowlist match, 24h velocity &amp; sanctions signals
+                  Checks illustrative risk indicators and approved beneficiary match
                 </p>
               </div>
             </div>
@@ -705,7 +704,7 @@ export function AiIntelligenceView({
               </div>
               <div className="form-field full">
                 <button type="submit" className="btn btn-primary" disabled={screening}>
-                  {screening ? 'Evaluating Baselines...' : 'Run AI Risk & Sanctions Screening'}
+                  {screening ? 'Evaluating Baselines...' : 'Run demo review checksing'}
                 </button>
               </div>
             </form>
@@ -795,10 +794,9 @@ export function AiIntelligenceView({
         <section className="surface">
           <div className="surface-header">
             <div>
-              <h2 className="surface-title">Predictive 30-Day Cashflow &amp; FX Sweep Engine</h2>
+              <h2 className="surface-title">Current available cash</h2>
               <p className="surface-sub">
-                Analyzes multi-currency balances, scheduled payables, trade commitments, and
-                notional pools to stage actionable sweeps
+                Calculates current entitled balances using simulated exchange rates. No forecast or sweep recommendation.
               </p>
             </div>
             <button
@@ -807,28 +805,27 @@ export function AiIntelligenceView({
               disabled={predicting}
               onClick={() => void handlePredictLiquidity()}
             >
-              {predicting ? 'Forecasting 30-Day Cashflow...' : 'Run Predictive Liquidity Analysis'}
+              {predicting ? 'Calculating cash...' : 'Calculate available cash'}
             </button>
           </div>
 
           {!forecast ? (
             <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
-              Click &quot;Run Predictive Liquidity Analysis&quot; to identify idle cash across Gulf,
-              India, and Asia accounts and generate approval-gated sweep recommendations.
+              Click &quot;Calculate available cash&quot; to calculate present available cash across entitled accounts.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="kpi-grid">
                 <div className="kpi-cell">
-                  <div className="kpi-label">Net 30-Day Projected Liquidity</div>
+                  <div className="kpi-label">Available cash (demo USD equivalent)</div>
                   <div className="kpi-value">{formatCompactUsd(forecast.net30dProjectionUsd)}</div>
                 </div>
                 <div className="kpi-cell">
-                  <div className="kpi-label">Idle Operating Cash Identified</div>
-                  <div className="kpi-value">{formatCompactUsd(forecast.idleCashIdentifiedUsd)}</div>
+                  <div className="kpi-label">Idle cash estimate</div>
+                  <div className="kpi-value">Not calculated</div>
                 </div>
                 <div className="kpi-cell" style={{ gridColumn: 'span 2' }}>
-                  <div className="kpi-label">Executive Forecast Assessment</div>
+                  <div className="kpi-label">Calculation notes</div>
                   <div style={{ fontSize: 13.5, color: 'var(--text-primary)' }}>
                     {forecast.forecastSummary}
                   </div>
@@ -837,7 +834,7 @@ export function AiIntelligenceView({
 
               {forecast.proposals.length === 0 ? (
                 <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
-                  Current account distribution is balanced; no idle sweep transfers recommended.
+                  No automated sweep recommendations.
                 </p>
               ) : (
                 <div className="list-rows">
