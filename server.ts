@@ -7,21 +7,25 @@ import { DurableState } from './server/durable-state.ts';
 import { processSandboxClearing } from './server/sandbox-clearing.ts';
 import { sweepExpiredApprovals } from './server/approval-engine.ts';
 import { createCibApiRouter } from './server/routes.ts';
+import { createEnterpriseRouter, loadEnterpriseConfig } from './server/enterprise-router.ts';
 
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
-  const mode=authMode();
-  if(mode==='oidc'&&(process.env.NODE_ENV!=='production'||process.env.CIB_DEMO_BIND_ALL==='true'))throw new Error('OIDC pilot requires production frontend and loopback binding behind an HTTPS reverse proxy');
+  const mode=process.env.CIB_AUTH_MODE==='enterprise'?'enterprise':authMode();
+  if(mode!=='demo'&&(process.env.NODE_ENV!=='production'||process.env.CIB_DEMO_BIND_ALL==='true'))throw new Error('OIDC pilot requires production frontend and loopback binding behind an HTTPS reverse proxy');
   let state:DurableState|undefined;
   if(mode==='oidc'){
     if(!process.env.CIB_STATE_DB_PATH||process.env.CIB_STATE_DB_PATH===':memory:')throw new Error('Pilot requires CIB_STATE_DB_PATH on dedicated persistent storage');
     if(!process.env.CIB_APPROVAL_SIGNING_SECRET||process.env.CIB_APPROVAL_SIGNING_SECRET.length<32)throw new Error('Pilot requires a stable CIB_APPROVAL_SIGNING_SECRET (at least 32 characters)');
     state=new DurableState(process.env.CIB_STATE_DB_PATH);
   }
-  const identity=mode==='oidc'?await loadPilotIdentityConfig():undefined;
-  app.use('/api', createCibApiRouter({identity,state}));
+  if(mode==='enterprise')app.use('/api',createEnterpriseRouter(await loadEnterpriseConfig()));
+  else {
+    const identity=mode==='oidc'?await loadPilotIdentityConfig():undefined;
+    app.use('/api', createCibApiRouter({identity,state}));
+  }
   if(state){
     const durable=state;
     const expire=()=>{try{durable.transaction(()=>sweepExpiredApprovals(undefined,undefined,'PAYMENT'));}catch{console.error('Banking checkpoint expiry sweep failed');}};
@@ -31,7 +35,7 @@ async function startServer() {
   }
 
   const isProd = process.env.NODE_ENV === 'production';
-  if(mode==='oidc')app.use((_req,res,next)=>{
+  if(mode!=='demo')app.use((_req,res,next)=>{
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
     next();

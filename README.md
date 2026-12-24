@@ -71,3 +71,8 @@ npm run test:e2e
 - [Existing API designs and implementation plans](docs/)
 
 The iCashpro, Straight2Bank and DBS IDEAL product capabilities are public market benchmarks, not copied proprietary implementations or designs. No affiliation or endorsement is claimed.
+
+### Enterprise functional workspace and trained model
+
+- [Enterprise functional workspace, local verification and remaining scope](docs/ENTERPRISE-FUNCTIONAL.md)
+- [CIB Tiny Banking model card, weights and reproducible training](models/tiny-banking/README.md)

@@ -1,10 +1,10 @@
 name: Verify enterprise banking core
 on:
   pull_request:
-    paths: ['enterprise/**', '.github/workflows/enterprise-core.yml']
+    paths: ['enterprise/**', 'server/**', 'server.ts', 'src/**', 'models/**', 'scripts/test-enterprise-flow.ts', 'package*.json', '.github/workflows/enterprise-core.yml']
   push:
     branches: [main]
-    paths: ['enterprise/**', '.github/workflows/enterprise-core.yml']
+    paths: ['enterprise/**', 'server/**', 'server.ts', 'src/**', 'models/**', 'scripts/test-enterprise-flow.ts', 'package*.json', '.github/workflows/enterprise-core.yml']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,19 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: enterprise/pom.xml
-      - name: Build and verify with real embedded PostgreSQL
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build portal and install Chromium
+        working-directory: .
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Build and verify with real embedded PostgreSQL and portal
+        env:
+          CIB_RUN_PORTAL_TEST: 'true'
         run: mvn -B clean verify
       - name: Generate dependency SBOM
         run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom

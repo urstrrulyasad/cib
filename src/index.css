@@ -1170,3 +1170,14 @@ textarea:focus-visible {
 .pilot-table-scroll td small{display:block}
 .pilot-negative{color:#ad2d23;font-weight:600}
 .pilot-cash-ok{color:#086a51;font-weight:600}
+
+/* The enterprise workspace uses the same original brand and responsive shell. */
+.enterprise-shell .enterprise-payment {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--border,#dce5eb);overflow-wrap:anywhere}
+.enterprise-payment>div {min-width:0;max-width:100%;display:flex;flex-direction:column;gap:4px}
+.enterprise-payment small,.enterprise-table small {display:block;color:var(--text-muted,#64748b);font-size:.78rem}
+.enterprise-status {font-size:.75rem;text-transform:capitalize;color:var(--text-muted,#64748b)}
+.enterprise-shell .surface {min-width:0}
+.enterprise-table {overflow-x:auto;max-width:100%}
+.enterprise-payload {white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-size:.75rem;padding:8px;background:rgba(127,127,127,.08);border-radius:8px}
+.enterprise-check {display:flex!important;align-items:center;gap:10px;flex-direction:row!important}
+.enterprise-check input {width:auto!important;min-height:auto!important}

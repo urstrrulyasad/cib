@@ -1,0 +1,79 @@
+{
+  "seed": 1729,
+  "epochs": 40,
+  "trainingExamples": 4860,
+  "heldOut": {
+    "correct": 1009,
+    "total": 1080,
+    "accuracy": 0.9343,
+    "perIntent": {
+      "accounts": [
+        120,
+        144
+      ],
+      "payments": [
+        126,
+        144
+      ],
+      "approvals": [
+        136,
+        144
+      ],
+      "statement": [
+        140,
+        144
+      ],
+      "reconcile": [
+        134,
+        144
+      ],
+      "admin": [
+        137,
+        144
+      ],
+      "unknown": [
+        216,
+        216
+      ]
+    }
+  },
+  "adversarial": {
+    "correct": 12,
+    "total": 12,
+    "accuracy": 1.0,
+    "perIntent": {
+      "accounts": [
+        0,
+        0
+      ],
+      "payments": [
+        0,
+        0
+      ],
+      "approvals": [
+        0,
+        0
+      ],
+      "statement": [
+        0,
+        0
+      ],
+      "reconcile": [
+        0,
+        0
+      ],
+      "admin": [
+        0,
+        0
+      ],
+      "unknown": [
+        12,
+        12
+      ]
+    }
+  },
+  "modelSha256": "8d3b62aa15ddb6fc96f5c81ec548038cd2df24064cbd74a7d5f7def38494e9d5",
+  "parameters": 5032,
+  "bytes": 49010,
+  "limitations": "Synthetic phrase permutations, held-out phrasing but overlapping task words; not independent general-language evaluation."
+}
