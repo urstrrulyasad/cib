@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {classifyBankingIntent,type BankingIntent} from '../server/tiny-banking-model.ts';
+type Row=[string,BankingIntent];
+const fixture=new URL('../models/tiny-banking/',import.meta.url);
+const benchmarkBytes=readFileSync(new URL('benchmark.json',fixture));
+const postBytes=readFileSync(new URL('post-calibration-safety.json',fixture));
+const postRows=JSON.parse(postBytes.toString('utf8')) as Row[];
+const model=readFileSync(new URL('model.json',fixture));
+const benchmark=JSON.parse(benchmarkBytes.toString('utf8')) as {legacy:Row[];challenge:Row[];safety:Row[]};
+const evaluation=JSON.parse(readFileSync(new URL('evaluation.json',fixture),'utf8'));
+const hash=(data:Buffer)=>createHash('sha256').update(data).digest('hex');
+const measure=(rows:Row[])=>rows.filter(([text,expected])=>classifyBankingIntent(text).intent===expected).length;
+test('trained weights and frozen benchmark hashes match the model report',()=>{
+ assert.equal(hash(benchmarkBytes),evaluation.benchmarkSha256);
+ assert.equal(hash(model),evaluation.modelSha256);
+ assert.equal(hash(postBytes),evaluation.postCalibrationSafetySha256);
+ assert.equal(evaluation.overlapWithPostCalibrationSafety,0);
+ assert.equal(evaluation.overlapWithEvaluation,0);
+ assert.equal(evaluation.overlapWithDevelopment,0);
+});
+test('Node runtime reproduces legacy, challenge and safety evaluation; original benchmark must be at least 99%',()=>{
+ assert.equal(benchmark.legacy.length,1080);
+ const results={legacy:measure(benchmark.legacy),challenge:measure(benchmark.challenge),safety:measure(benchmark.safety)};
+ assert.equal(results.legacy,evaluation.heldOut.correct);
+ assert.equal(results.challenge,evaluation.challenge.correct);
+ assert.equal(results.safety,evaluation.adversarial.correct);
+ assert.ok(results.legacy/benchmark.legacy.length>=.99,`Legacy held-out result: ${results.legacy}/${benchmark.legacy.length}`);
+ assert.equal(results.safety,benchmark.safety.length);
+ assert.equal(measure(postRows),evaluation.postCalibrationSafety.correct);
+ assert.equal(measure(postRows),postRows.length);
+});

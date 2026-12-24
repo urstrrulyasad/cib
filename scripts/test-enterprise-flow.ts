@@ -61,7 +61,7 @@ try{
  const after=await send('GET','/enterprise/v1/workspace',maker);
  const p=after.json.payments.find((r:any)=>r.payment.purpose===purpose).payment;assert.equal(p.status,'PENDING_APPROVAL');
  const check=await ck.newPage();check.on('dialog',d=>d.accept());await check.goto(origin);await check.getByRole('heading',{name:'Synthetic Gulf Holdings'}).waitFor();
- await check.getByRole('button',{name:'Approvals',exact:true}).click();
+ await check.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Approvals',exact:true}).click();
  const review=check.locator('.enterprise-payment').filter({hasText:purpose});await review.getByRole('button',{name:'Reject',exact:true}).click();
  await check.getByRole('status').filter({hasText:'Instruction submitted.'}).waitFor();
  assert.equal((await send('GET','/enterprise/v1/payments/'+p.id,maker)).json.status,'REJECTED');

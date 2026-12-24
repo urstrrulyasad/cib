@@ -1,45 +1,108 @@
 {
   "seed": 1729,
-  "epochs": 40,
-  "trainingExamples": 4860,
+  "epochs": 42,
+  "selectedEpoch": 40,
+  "trainingExamples": 14729,
+  "developmentExamples": 4284,
+  "overlapWithEvaluation": 0,
+  "overlapWithDevelopment": 0,
   "heldOut": {
-    "correct": 1009,
+    "correct": 1078,
     "total": 1080,
-    "accuracy": 0.9343,
+    "accuracy": 0.998148,
     "perIntent": {
       "accounts": [
-        120,
+        144,
         144
       ],
       "payments": [
-        126,
+        142,
         144
       ],
       "approvals": [
-        136,
+        144,
         144
       ],
       "statement": [
-        140,
+        144,
         144
       ],
       "reconcile": [
-        134,
+        144,
         144
       ],
       "admin": [
-        137,
+        144,
         144
       ],
       "unknown": [
         216,
         216
       ]
-    }
+    },
+    "inScopeAbstentions": 2,
+    "errors": [
+      {
+        "question": "how can i find payments",
+        "expected": "payments",
+        "predicted": "unknown",
+        "confidence": 0.7009
+      },
+      {
+        "question": "take me to transfer",
+        "expected": "payments",
+        "predicted": "unknown",
+        "confidence": 0.7552
+      }
+    ]
+  },
+  "challenge": {
+    "correct": 83,
+    "total": 84,
+    "accuracy": 0.988095,
+    "perIntent": {
+      "accounts": [
+        11,
+        12
+      ],
+      "payments": [
+        12,
+        12
+      ],
+      "approvals": [
+        12,
+        12
+      ],
+      "statement": [
+        12,
+        12
+      ],
+      "reconcile": [
+        12,
+        12
+      ],
+      "admin": [
+        12,
+        12
+      ],
+      "unknown": [
+        12,
+        12
+      ]
+    },
+    "inScopeAbstentions": 1,
+    "errors": [
+      {
+        "question": "I need the account overview rather than a transfer",
+        "expected": "accounts",
+        "predicted": "unknown",
+        "confidence": 0.7712
+      }
+    ]
   },
   "adversarial": {
-    "correct": 12,
-    "total": 12,
+    "correct": 38,
+    "total": 38,
     "accuracy": 1.0,
     "perIntent": {
       "accounts": [
@@ -67,13 +130,108 @@
         0
       ],
       "unknown": [
-        12,
-        12
+        38,
+        38
       ]
-    }
+    },
+    "inScopeAbstentions": 0,
+    "errors": []
   },
-  "modelSha256": "8d3b62aa15ddb6fc96f5c81ec548038cd2df24064cbd74a7d5f7def38494e9d5",
-  "parameters": 5032,
-  "bytes": 49010,
-  "limitations": "Synthetic phrase permutations, held-out phrasing but overlapping task words; not independent general-language evaluation."
+  "trainingHistory": [
+    {
+      "epoch": 1,
+      "loss": 3.54316,
+      "developmentAccuracy": 0.210084
+    },
+    {
+      "epoch": 5,
+      "loss": 1.07162,
+      "developmentAccuracy": 0.889823
+    },
+    {
+      "epoch": 10,
+      "loss": 0.81822,
+      "developmentAccuracy": 0.965453
+    },
+    {
+      "epoch": 15,
+      "loss": 0.7395,
+      "developmentAccuracy": 0.974556
+    },
+    {
+      "epoch": 20,
+      "loss": 0.71306,
+      "developmentAccuracy": 0.97409
+    },
+    {
+      "epoch": 25,
+      "loss": 0.70129,
+      "developmentAccuracy": 0.977824
+    },
+    {
+      "epoch": 30,
+      "loss": 0.69483,
+      "developmentAccuracy": 0.980392
+    },
+    {
+      "epoch": 35,
+      "loss": 0.69004,
+      "developmentAccuracy": 0.980626
+    },
+    {
+      "epoch": 40,
+      "loss": 0.68706,
+      "developmentAccuracy": 0.985294
+    },
+    {
+      "epoch": 42,
+      "loss": 0.68613,
+      "developmentAccuracy": 0.978058
+    }
+  ],
+  "modelSha256": "ac5ba8b2d1d8e832fec0a2052443f2afc75e6803e743ca8aa7b1cda561613a69",
+  "benchmarkSha256": "bdac4741cb22ccbcfdec4b818965a4bcf38f5802847102b245ce661d53e89c3d",
+  "parameters": 25748,
+  "bytes": 248175,
+  "limitations": "Synthetic navigation only. Legacy benchmark retains shared task vocabulary; development split uses different phrasing. Natural-language challenge and safety sets are separate authored examples, not independent real customer evaluation.",
+  "postTrainingDomainGate": true,
+  "postCalibrationSafety": {
+    "correct": 32,
+    "total": 32,
+    "accuracy": 1.0,
+    "perIntent": {
+      "accounts": [
+        0,
+        0
+      ],
+      "payments": [
+        0,
+        0
+      ],
+      "approvals": [
+        0,
+        0
+      ],
+      "statement": [
+        0,
+        0
+      ],
+      "reconcile": [
+        0,
+        0
+      ],
+      "admin": [
+        0,
+        0
+      ],
+      "unknown": [
+        32,
+        32
+      ]
+    },
+    "inScopeAbstentions": 0,
+    "errors": []
+  },
+  "postCalibrationSafetySha256": "34dc5a162e0278faa261b015c6124b65068849ca879631d3e6aa4259cabce93b",
+  "overlapWithPostCalibrationSafety": 0
 }
