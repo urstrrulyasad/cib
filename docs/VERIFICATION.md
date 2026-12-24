@@ -7,9 +7,9 @@ The integration suite sends HTTP requests to Express on an ephemeral loopback po
 ## Observed results
 
 - TypeScript compile check: passed.
-- HTTP integration: **22/22 passed**.
+- HTTP integration: **34/34 passed**.
 - Production Vite build: passed.
-- Browser smoke tests (desktop/mobile, navigation and assistant): **3/3 passed**.
+- Browser smoke tests (desktop/mobile, navigation and assistant): **4/4 passed**.
 - npm audit: zero known vulnerabilities reported at scan time.
 
 ## Reproduce
@@ -28,8 +28,12 @@ Coverage: company switching and scope; explicit account permissions; assistant a
 
 The stock Chromium download was blocked in the execution environment; the browser smoke tests were executed with a temporary compatible headless Chromium from an npm package outside the repository. CI downloads normal Playwright Chromium.
 
+## Authenticated pilot expansion
+
+The new HTTP tests use a locally hosted synthetic OIDC provider with real RS256 signatures, JWKS, authorization code + PKCE exchange, nonce and state. They verify unknown/expired/forged tokens and lower ACR are rejected, session logout, scope and CSRF, storage rollback and reopening a persisted database, quote ownership, reconciliation, integer minor units, recent MFA and exact SHA payment settlement. The pilot browser UI test intercepts API requests to validate navigation, no persona picker, mobile Arabic RTL and explicit review-before-submit. The existing three demo browser tests still use the real local server. Actual third-party IdP interoperability and operational deployment are not tested.
+
 ## Limits and release gates
 
-These are targeted regression, integration and smoke tests, not exhaustive coverage of every route, approval policy, jurisdiction, integration, browser or device. The Java 25 / Spring Boot services and historical frontend were not built or tested (no Maven/JDK 25 available). The actual Ollama runtime/model inference was not executed; no model-quality, language accuracy, latency, GPU, or load claims. No real bank rails, external identity providers, performance, concurrency, failover, accessibility certification, regulatory assessment, or independent penetration test was performed. Dependency scanning checks published npm advisories at scan time, not application exploitability.
+These are targeted regression, integration and smoke tests, not exhaustive coverage of every route, approval policy, jurisdiction, integration, browser or device. The Java 25 / Spring Boot services and historical frontend were not built or tested (no Maven/JDK 25 available). The actual Ollama runtime/model inference was not executed; no model-quality, language accuracy, latency, GPU, or load claims. No real bank rails, external identity provider tenants, performance, concurrency, failover, accessibility certification, regulatory assessment, or independent penetration test was performed. Dependency scanning checks published npm advisories at scan time, not application exploitability.
 
 Do not deploy as an actual bank. See the architecture guide for security and production gates.

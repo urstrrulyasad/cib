@@ -50,6 +50,10 @@ All assistant routes require a demo BFF bearer token obtained from POST `/api/bf
 
 Local mode supports a pre-trained model via Ollama's [chat/structured output API](https://docs.ollama.com/capabilities/structured-outputs). Neither model training nor fine-tuning is required. The model can be replaced by another locally installed compatible model after testing with the same contracts. Pin approved version/model digest in actual deployments. Never entrust funds or regulatory obligations to generative text.
 
+## Authenticated pilot
+
+See [the optional authenticated pilot architecture](AUTHENTICATED-PILOT.md). It enables external OIDC integration, explicit route restrictions and synthetic checkpoint persistence; it does not upgrade the entire historical demo into a production banking system.
+
 ## Operational and production gates
 
 The Express implementation runs with synthetic selected personas, in-memory business data and a SQLite feature flag database. Identity scaffolds do not secure the demo BFF issuance or all non-assistant routes (some legacy routes allow identity headers). Even the synthetic approval and sanctions indicators are not bank-grade. Keep the application on loopback. The Java/Spring service definitions are retained as a future migration path, not running in this process.

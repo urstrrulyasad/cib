@@ -1,3 +1,4 @@
+import { positiveMoney } from './money.ts';
 import { DomainHttpError } from './approval-engine.ts';
 import { aiModelConfigured, inferJson } from './ai-provider.ts';
 import { isMemberSnapshotRevoked } from './corporate-admin-service.ts';
@@ -73,10 +74,10 @@ export async function parsePaymentInstruction(params: {
   const beneficiaryName = field(raw.beneficiaryName, 80);
   const beneficiaryIban = field(raw.beneficiaryIban, 34).replaceAll(' ', '').toUpperCase();
   const purpose = field(raw.purpose, 140);
+  let validAmount=false;try{validAmount=typeof amount==='number'&&positiveMoney(amount,currency)===amount;}catch{/* reject below */}
   if (!MARKETS.some(m => m.code === fromCountry) || !MARKETS.some(m => m.code === toCountry) ||
       !eligible.some(a => a.country === fromCountry && a.currency === currency) ||
-      typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0.01 || amount > 1000000 ||
-      Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001 ||
+      typeof amount !== 'number' || !validAmount ||
       !beneficiaryName || !/^[A-Z0-9]{4,34}$/.test(beneficiaryIban) || !purpose) {
     throw new DomainHttpError(422, 'Draft incomplete or inconsistent with entitled accounts; enter the payment manually. No payment was created.');
   }
@@ -96,7 +97,8 @@ export function screenPaymentRisk(params: {
   corporateId: string; fromCountry: string; toCountry: string; currency: string; amount: number;
   beneficiaryName: string; beneficiaryIban: string; purpose: string;
 }): AiRiskDossier {
-  if (!Number.isFinite(params.amount) || params.amount < 0.01 || params.amount > 1000000 ||
+  positiveMoney(params.amount,params.currency);
+  if (
       !MARKETS.some(m => m.code === params.toCountry) || !FX_RATES.some(r => r.currency === params.currency)) {
     throw new DomainHttpError(400, 'Invalid payment screening parameters');
   }
@@ -182,7 +184,7 @@ function answer(intent: Intent, corporateId: string, actor: CorporateMember): { 
     const projection = predictLiquidityAndSweeps(corporateId, actor.id);
     return { tool:'current_liquidity', reply:money(projection.net30dProjectionUsd,'USD') + ' available cash (seeded FX equivalent). ' + projection.forecastSummary };
   }
-  if (intent === 'trade' && enabled(corporateId,'MENU_TRADE_FINANCE') && ['CORP_ADMIN','TREASURER','AUDITOR'].includes(actor.role)) {
+  if (process.env.CIB_AUTH_MODE!=='oidc' && intent === 'trade' && enabled(corporateId,'MENU_TRADE_FINANCE') && ['CORP_ADMIN','TREASURER','AUDITOR'].includes(actor.role)) {
     const total = tradeInstruments.filter(t => t.corporateId === corporateId).length;
     return { tool:'trade_count', reply:total + ' simulated trade instrument(s). View Trade Finance for instrument terms and document review. No issuance or action was taken.' };
   }

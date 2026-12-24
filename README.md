@@ -2,7 +2,7 @@
 
 An independent corporate internet banking **simulation** for Gulf and Asian treasury teams. Designed around everyday work: see cash, make payments, review approvals, manage liquidity and FX, track trade, reconcile activity, and ask a banking assistant.
 
-**Do not use real customer information or credentials, connect this demo to a bank, or expose it publicly.** The selectable demo personas are not authenticated identities. Funds, rates, sanctions indicators, clearing and ledger records are synthetic. Most domain state resets on restart. This is not a certified banking product.
+**Do not use real customer information or credentials, connect this demo to a bank, or expose it publicly.** The selectable demo personas are not authenticated identities; the optional OIDC mode uses externally authenticated synthetic personas. Funds, rates, sanctions indicators, clearing and ledger records are synthetic. Most domain state resets on restart in the default demo; optional pilot mode has synthetic checkpoint storage. This is not a certified banking product.
 
 ## Quick start
 
@@ -15,6 +15,10 @@ npm run dev
 ```
 
 Open <http://127.0.0.1:3000>. Choose a demo company and persona; select Maker to initiate a simulated payment and Checker to review it. The dashboard separates cash, approvals and accounts; draft and review flows are distinct. The app binds loopback by default. Do not set `CIB_DEMO_BIND_ALL=true` on a shared or public network.
+
+## Authenticated synthetic pilot (optional)
+
+The restricted pilot provides external organization OIDC/MFA sign-in, a secure cookie session, account-scoped payments/approvals, versioned SQLite checkpoint storage, EUR/Gulf/Asia currency precision, read-only reconciliation, and a simpler English/Arabic workspace. It requires an authorized test IdP and HTTPS reverse proxy. See the [authenticated pilot setup and security boundaries](docs/AUTHENTICATED-PILOT.md). The demo above is still the default; neither mode moves real money.
 
 ## Optional private pretrained language model
 

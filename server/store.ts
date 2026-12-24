@@ -79,7 +79,7 @@ export function convertCurrency(amount: number, fromCurrency: string, toCurrency
   const to = FX_RATES.find((r) => r.currency === toCurrency.toUpperCase())?.usdPerUnit ?? 1;
   const rate = Math.round((from / to) * 1000000) / 1000000;
   return {
-    targetAmount: Math.round(amount * rate * 100) / 100,
+    targetAmount: Math.round(amount * rate * (['BHD','KWD','OMR'].includes(toCurrency.toUpperCase())?1000:100)) / (['BHD','KWD','OMR'].includes(toCurrency.toUpperCase())?1000:100),
     rate,
   };
 }

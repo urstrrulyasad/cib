@@ -225,6 +225,7 @@ export interface BeneficiaryRecord {
 
 export interface PaymentQuote {
   quoteId: string;
+  actorId?: string;
   corporateId: string;
   fromAccountId: string;
   toCountry: string;
