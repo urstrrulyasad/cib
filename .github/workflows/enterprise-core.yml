@@ -1,0 +1,42 @@
+name: Verify enterprise banking core
+on:
+  pull_request:
+    paths: ['enterprise/**', '.github/workflows/enterprise-core.yml']
+  push:
+    branches: [main]
+    paths: ['enterprise/**', '.github/workflows/enterprise-core.yml']
+permissions:
+  contents: read
+jobs:
+  java-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: enterprise
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: enterprise/pom.xml
+      - name: Build and verify with real embedded PostgreSQL
+        run: mvn -B clean verify
+      - name: Generate dependency SBOM
+        run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+      - name: Scan runtime Maven dependencies against OSV
+        run: python3 scripts/scan-osv.py target/bom.json
+      - name: Build synthetic container (no push or deployment)
+        run: docker build -t cib-enterprise-core:ci .
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: cib-enterprise-core
+          path: |
+            enterprise/target/enterprise-banking-core-*.jar
+            enterprise/target/bom.json
+            enterprise/target/bom.xml
+            enterprise/target/surefire-reports/*.xml
+          if-no-files-found: error

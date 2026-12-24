@@ -18,3 +18,5 @@ data/
 
 playwright-report/
 test-results/
+
+**/.attach_pid*
